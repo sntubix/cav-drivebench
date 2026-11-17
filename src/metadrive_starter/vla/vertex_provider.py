@@ -119,7 +119,7 @@ class VertexModelProvider:
             raise
         except Exception as exc:
             raise ModelProviderError(
-                f"Vertex client could not be prepared ({type(exc).__name__})",
+                f"Vertex client could not be prepared ({describe_vertex_error(exc)})",
                 category=_vertex_failure_category(exc),
             ) from exc
         return max(0.0, self._clock() - started_at)
@@ -280,6 +280,16 @@ def _is_timeout_error(exc: Exception) -> bool:
 # is a dotted lower-camel name; anything else is dropped rather than repeated.
 _STATUS_TOKEN = re.compile(r"[A-Z][A-Z0-9_]{0,62}")
 _PERMISSION_TOKEN = re.compile(r"[a-z][a-zA-Z0-9]{0,62}(?:\.[a-zA-Z0-9]{1,63}){1,4}")
+# Google refuses a project whose spend cap is enforced with a 403 that carries no
+# ErrorInfo: only its message says so. The message is recognised, never copied.
+_SPEND_CAP_MARKER = "spend cap breached"
+_SPEND_CAP_REACHED = "spend cap reached"
+# google-auth raises RefreshError, or a subclass, when it cannot renew a sign-in:
+# Google asks for a new one after some hours, or the sign-in was revoked.
+_SIGN_IN_AGAIN = (
+    "RefreshError: Google sign-in expired or revoked; "
+    "run `gcloud auth application-default login` again"
+)
 
 
 def describe_vertex_error(exc: BaseException) -> str:
@@ -288,10 +298,12 @@ def describe_vertex_error(exc: BaseException) -> str:
     For a Vertex API error (``google.genai.errors.APIError``), or an exception raised
     from one, this is the HTTP status, Google's ErrorInfo reason, and the denied
     permission when there is one, for example ``403 PERMISSION_DENIED,
-    IAM_PERMISSION_DENIED, permission aiplatform.endpoints.predict``. For anything
-    else it is the exception's type name. It never copies Google's free-text message
-    or the rest of the ErrorInfo metadata: both name the project, and the
-    troubleshooter's error id encodes it.
+    IAM_PERMISSION_DENIED, permission aiplatform.endpoints.predict``. A 403 for an
+    enforced spend cap, which has no reason, reads ``403 PERMISSION_DENIED, spend cap
+    reached``. A sign-in that google-auth could not renew says so and names the
+    command that signs in again. For anything else it is the exception's type name.
+    It never copies Google's free-text message or the rest of the ErrorInfo metadata:
+    both name the project, and the troubleshooter's error id encodes it.
     """
 
     seen: set[int] = set()
@@ -301,6 +313,8 @@ def describe_vertex_error(exc: BaseException) -> str:
         summary = _api_error_summary(current)
         if summary is not None:
             return summary
+        if any(base.__name__ == "RefreshError" for base in type(current).__mro__):
+            return _SIGN_IN_AGAIN
         current = current.__cause__
     return type(exc).__name__
 
@@ -325,6 +339,9 @@ def _api_error_summary(exc: BaseException) -> str | None:
         permission = metadata.get("permission") if isinstance(metadata, Mapping) else None
         if isinstance(permission, str) and _PERMISSION_TOKEN.fullmatch(permission):
             parts.append(f"permission {permission}")
+    message = getattr(exc, "message", None)
+    if code == 403 and isinstance(message, str) and _SPEND_CAP_MARKER in message.lower():
+        parts.append(_SPEND_CAP_REACHED)
     return ", ".join(parts)
 
 

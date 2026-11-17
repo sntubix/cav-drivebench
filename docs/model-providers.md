@@ -395,7 +395,12 @@ gcloud auth application-default login
 
 Your account needs permission to send Gemini requests on that project
 (`aiplatform.endpoints.predict`); the instructors grant it. If `cloud-check` fails at
-`text_round_trip`, ask them to check that grant before anything else.
+`text_round_trip` with `IAM_PERMISSION_DENIED`, ask them to check that grant before
+anything else.
+
+A sign-in can expire: Google may ask for a new one within a day. Every request then
+fails, and `cloud-check` stops at `text_round_trip` with `RefreshError` and the command
+to run. Run `gcloud auth application-default login` again; nothing else has changed.
 
 `gcloud auth application-default login` may warn that it cannot add the project as a
 quota project. That is expected: your account does not need that permission, and the
@@ -416,8 +421,9 @@ count.
 
 The instructors put a spending cap on each team's project and tell you its amount.
 Once the project's spending reaches it, its requests are refused until the instructors
-lift or raise the cap. If every request of a run fails where earlier runs were
-answered, or `cloud-check` fails at `text_round_trip` after having passed, stop
+lift or raise the cap, and `cloud-check` fails at `text_round_trip` with
+`403 PERMISSION_DENIED, spend cap reached`. If every request of a run fails where
+earlier runs were answered, run `cloud-check`, which says why. For a reached cap, stop
 driving and ask the instructors: a run that goes on only spends its request budget on
 failures. They can adjust the cap on request.
 

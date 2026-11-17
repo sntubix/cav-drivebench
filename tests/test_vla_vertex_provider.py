@@ -348,6 +348,36 @@ def test_prepare_reports_a_client_it_cannot_build_as_a_provider_error() -> None:
         provider.prepare(timeout_s=0.0)
 
 
+def test_prepare_says_to_sign_in_again_when_the_sign_in_cannot_be_renewed(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from metadrive_starter.vla import vertex_provider
+
+    monkeypatch.setattr(vertex_provider, "_credentials_request", lambda: object())
+
+    class Expired:
+        valid = False
+
+        def refresh(self, request: object) -> None:
+            del request
+            raise expired_sign_in()
+
+    created: list[dict[str, object]] = []
+    provider = VertexModelProvider(
+        STUDENT_PROJECT,
+        "global",
+        "course-model",
+        sdk_loader=_fake_sdk(created),
+        credentials_loader=Expired,
+    )
+
+    with pytest.raises(ModelProviderError) as raised:
+        provider.prepare(timeout_s=6.0)
+
+    assert str(raised.value) == f"Vertex client could not be prepared ({SIGN_IN_AGAIN})"
+    assert STUDENT_PROJECT not in str(raised.value)
+
+
 # A demo student project: no refusal message may repeat it, its number, or the
 # troubleshooter id that encodes it.
 STUDENT_PROJECT = "student-demo-4821"
@@ -456,6 +486,46 @@ def quota_refusal() -> ClientError:
     )
 
 
+def spend_cap_refusal() -> ClientError:
+    """Google's refusal of a project whose spend cap is enforced, as measured on
+    17 November 2026: a 403 with no ErrorInfo, whose message alone names the cap."""
+
+    return ClientError(
+        403,
+        {
+            "error": {
+                "code": 403,
+                "message": (
+                    f"Spend cap breached for project: projects/{STUDENT_PROJECT_NUMBER} "
+                    "for service: aiplatform.googleapis.com. Correlation id: 4770053864"
+                ),
+                "status": "PERMISSION_DENIED",
+            }
+        },
+    )
+
+
+class RefreshError(Exception):
+    """Named as ``google.auth.exceptions.RefreshError``, which the cloud extra brings."""
+
+
+class ReauthFailError(RefreshError):
+    """Named as google-auth's subclass for a sign-in that must be made again."""
+
+
+SIGN_IN_AGAIN = (
+    "RefreshError: Google sign-in expired or revoked; "
+    "run `gcloud auth application-default login` again"
+)
+
+
+def expired_sign_in() -> RefreshError:
+    return RefreshError(
+        "Reauthentication is needed. Please run `gcloud auth application-default login` "
+        f"to reauthenticate. ({STUDENT_PROJECT})"
+    )
+
+
 def unwrapped_iam_refusal() -> ClientError:
     """The SDK's replay path keeps ``details`` as the inner ``error`` object."""
 
@@ -513,6 +583,24 @@ REFUSALS = [
         "403",
         ModelFailureCategory.AUTHENTICATION,
         id="fields-that-are-not-tokens-are-dropped",
+    ),
+    pytest.param(
+        spend_cap_refusal,
+        "403 PERMISSION_DENIED, spend cap reached",
+        ModelFailureCategory.AUTHENTICATION,
+        id="spend-cap-enforced",
+    ),
+    pytest.param(
+        expired_sign_in,
+        SIGN_IN_AGAIN,
+        ModelFailureCategory.TRANSPORT,
+        id="sign-in-expired",
+    ),
+    pytest.param(
+        lambda: ReauthFailError("Reauthentication failed."),
+        SIGN_IN_AGAIN,
+        ModelFailureCategory.TRANSPORT,
+        id="sign-in-expired-subclass",
     ),
     pytest.param(
         lambda: RuntimeError(f"connection reset talking to {STUDENT_PROJECT}"),

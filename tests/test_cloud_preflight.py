@@ -176,6 +176,28 @@ def refusal(code: int, status: str, *details: dict[str, object]) -> ClientError:
     )
 
 
+def spend_cap_refusal() -> ClientError:
+    """An enforced spend cap: a 403 with no ErrorInfo, named only in its message."""
+
+    return ClientError(
+        403,
+        {
+            "error": {
+                "code": 403,
+                "message": (
+                    f"Spend cap breached for project: projects/{STUDENT_PROJECT} "
+                    "for service: aiplatform.googleapis.com. Correlation id: 4770053864"
+                ),
+                "status": "PERMISSION_DENIED",
+            }
+        },
+    )
+
+
+class RefreshError(Exception):
+    """Named as ``google.auth.exceptions.RefreshError``, which the cloud extra brings."""
+
+
 def error_info(reason: str, **metadata: str) -> dict[str, object]:
     return {
         "@type": "type.googleapis.com/google.rpc.ErrorInfo",
@@ -213,6 +235,17 @@ PREFLIGHT_REFUSALS = [
         lambda: RuntimeError(f"connection reset talking to {STUDENT_PROJECT}"),
         "RuntimeError",
         id="not-an-api-error",
+    ),
+    pytest.param(
+        lambda: spend_cap_refusal(),
+        "403 PERMISSION_DENIED, spend cap reached",
+        id="spend-cap-enforced",
+    ),
+    pytest.param(
+        lambda: RefreshError(f"Reauthentication is needed. ({STUDENT_PROJECT})"),
+        "RefreshError: Google sign-in expired or revoked; "
+        "run `gcloud auth application-default login` again",
+        id="sign-in-expired",
     ),
 ]
 
