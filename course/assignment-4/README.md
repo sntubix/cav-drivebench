@@ -503,7 +503,7 @@ A drive ends when the first of these happens:
 - the time limit runs out: 300 s on a practice slice, 450 s on the race.
 
 The broken lines between lanes do not count: your car may drive its own line
-anywhere inside the road. Measure what that costs before you rely on it. Staff
+anywhere inside the road. Measure what that costs before you rely on it. Test
 drives showed:
 
 - In an edge lane a car has about 0.8 m of room beside the lane centre before its
@@ -566,8 +566,8 @@ not finished:  0.5 * min(d / D, 1)
 ```
 
 - **t** is the drive's simulated time.
-- **S**, a slow time, and **F**, a fast time, are measured by staff on the hidden
-  race and not published.
+- **S**, a slow time, and **F**, a fast time, are measured on the hidden race and
+  not published.
 - **d** is how far along the route the drive got, and **D** the finish distance,
   1,400 m.
 
@@ -590,9 +590,9 @@ The mean is 0.50, and the computed score **50**.
 
 ### The times of the public race
 
-On the public race, staff measured a slow time of 181.1 s and a fast time of
-111.9 s. Put your own time into the formula with them for a rough score; the
-fast time is the time to aim for. The hidden race has its own times.
+The public race's measured slow time is 181.1 s and its fast time 111.9 s. Put
+your own time into the formula with them for a rough score; the fast time is the
+time to aim for. The hidden race has its own times.
 
 ## Reference
 
