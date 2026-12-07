@@ -1,14 +1,15 @@
-# PROVISIONAL. A working race on road B, for trying a submission against; it is
-# not the race. The road may still be swapped, and the cases, time limit and
-# request limits are working values. Run it with a race base configuration:
-#   uv run metadrive-starter race --manifest configs/race-public-v2-provisional.yaml \
-#     --config configs/race/model-local.yaml --submission submission \
-#     --output-dir tmp/race-provisional
+# Assignment 4's practice slices on road B: five short cases, each a drive of its
+# own past one kind of obstacle, or past nothing, for trying a submission against
+# one thing at a time. The public race is configs/race-public-v2.yaml. Run it with
+# a race base configuration:
+#   uv run metadrive-starter race --manifest configs/race-practice-v2.yaml \
+#     --config configs/race/model-vertex.yaml --submission submission \
+#     --output-dir tmp/race-practice
 #
 # Every case is placed by rule from the road's geometry: the same road, rules
 # and seed (0) place the same cases.
 version: 2
-id: race-public-v2-provisional-road-b
+id: race-practice-v2-road-b
 visibility: public
 runtime:
   decision_repeat: 5

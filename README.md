@@ -55,10 +55,10 @@ enforce request caps. Students do not provision cloud projects or administer bil
 - From Assignment 2 on: [VLA pipeline and authority](docs/vla-pipeline.md),
   [Model providers](docs/model-providers.md), and
   [Evaluation and replay](docs/evaluation.md).
-- Assignment 4's practice slices are the provisional version 2 manifest,
-  [`configs/race-public-v2-provisional.yaml`](configs/race-public-v2-provisional.yaml),
+- Assignment 4's practice slices are the version 2 manifest,
+  [`configs/race-practice-v2.yaml`](configs/race-practice-v2.yaml),
   and its public race is
-  [`configs/race-public-v2-full-provisional.yaml`](configs/race-public-v2-full-provisional.yaml);
+  [`configs/race-public-v2.yaml`](configs/race-public-v2.yaml);
   [its brief](course/assignment-4/README.md) describes both. The version 1
   manifests are the earlier race suites.
 

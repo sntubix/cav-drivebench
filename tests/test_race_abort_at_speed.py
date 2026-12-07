@@ -32,7 +32,7 @@ from metadrive_starter.race import (
 from metadrive_starter.vla import ModelResponse
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
-PROVISIONAL = PROJECT_ROOT / "configs/race-public-v2-provisional.yaml"
+PRACTICE = PROJECT_ROOT / "configs/race-practice-v2.yaml"
 PUBLIC_V1 = PROJECT_ROOT / "configs/race-public-v1.yaml"
 LOCAL_RACE = PROJECT_ROOT / "configs/race/model-local.yaml"
 KEYS = ("abort_return_transition_s",)
@@ -75,7 +75,7 @@ def test_the_setting_must_be_positive(key: str) -> None:
 
 
 def test_a_version_2_race_sets_it_and_a_version_1_race_clears_it(tmp_path: Path) -> None:
-    plan = load_race_plan(PROVISIONAL)
+    plan = load_race_plan(PRACTICE)
     base = race_base_config(load_config(LOCAL_RACE), plan)
     for case in plan.scenarios:
         config = build_race_config(base, plan, case, event_log_path=tmp_path / "e.jsonl")
@@ -106,7 +106,7 @@ def test_the_race_states_it_in_its_version_2_hash_and_no_speed_hold() -> None:
 def test_it_moves_a_version_2_environment_hash_only(
     monkeypatch: pytest.MonkeyPatch, constant: str, value: float
 ) -> None:
-    v2 = load_race_plan(PROVISIONAL)
+    v2 = load_race_plan(PRACTICE)
     v1 = load_race_plan(PUBLIC_V1)
     before = (
         race.race_environment_sha256(v2, v2.scenarios[0]),
@@ -156,7 +156,7 @@ def test_no_team_file_can_set_it(key: str) -> None:
     assert f"planner.{key}" in INSTRUCTOR_OWNED
     with pytest.raises(ValueError, match="instructor-owned"):
         Allowlist("widened", (PermittedKey(f"planner.{key}"),))
-    plan = load_race_plan(PROVISIONAL)
+    plan = load_race_plan(PRACTICE)
     base = race_base_config(load_config(LOCAL_RACE), plan)
     with pytest.raises(OverlayError, match="not permitted"):
         apply_overlay(base, {"planner": {key: 1.0}}, race_allowlist(plan))

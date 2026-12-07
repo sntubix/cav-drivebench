@@ -302,11 +302,13 @@ controller instead.
 
 ## Reproducible public and hidden race suites
 
-Assignment 4's public race is the provisional version 2 manifest,
-[`configs/race-public-v2-provisional.yaml`](../configs/race-public-v2-provisional.yaml):
-road B and five cases, driven by the model with the safety floor on. It is
-provisional: its road and cases may still change before hand-in, so pass it to
-`race` by name with `--manifest`; the commands below in
+Assignment 4's practice slices are the version 2 manifest
+[`configs/race-practice-v2.yaml`](../configs/race-practice-v2.yaml):
+road B and five cases, driven by the model with the safety floor on. Its public
+race is
+[`configs/race-public-v2.yaml`](../configs/race-public-v2.yaml),
+one drive of the same road. Pass either to `race` by name with `--manifest`; the
+commands below in
 [Check race settings and drive one case](#check-race-settings-and-drive-one-case)
 show how. `race` without `--manifest` still drives version 1.
 
@@ -356,8 +358,8 @@ race drives instead, which checks your `agent.yaml` under the race's limits and
 loads your code, with no drive and no model:
 
 ```bash
-uv run metadrive-starter config --race configs/race-public-v2-provisional.yaml \
-  --config configs/race/model-local.yaml --submission submission
+uv run metadrive-starter config --race configs/race-practice-v2.yaml \
+  --config configs/race/model-vertex.yaml --submission submission
 ```
 
 Add `--case two-stopped` to print one case's whole configuration, its road, start
@@ -370,7 +372,7 @@ case, not how it drives: the recording never changes lane, so behind a stopped c
 it waits until the time limit.
 
 ```bash
-uv run metadrive-starter race --manifest configs/race-public-v2-provisional.yaml \
+uv run metadrive-starter race --manifest configs/race-practice-v2.yaml \
   --config configs/race/model-fixture.yaml --submission submission \
   --case stopped-straight --output-dir tmp/race-offline-01
 ```
@@ -383,7 +385,7 @@ model until its request limit, so one case at a time costs less while you iterat
 before handing in, drive them all:
 
 ```bash
-uv run metadrive-starter race --manifest configs/race-public-v2-provisional.yaml \
+uv run metadrive-starter race --manifest configs/race-practice-v2.yaml \
   --config configs/race/model-vertex.yaml --submission submission \
   --case stopped-straight --output-dir tmp/race-stopped-01
 ```

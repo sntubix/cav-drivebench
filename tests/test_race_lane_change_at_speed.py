@@ -26,7 +26,7 @@ from metadrive_starter.race import (
 from metadrive_starter.safety import CommandValidationSettings
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
-PROVISIONAL = PROJECT_ROOT / "configs/race-public-v2-provisional.yaml"
+PRACTICE = PROJECT_ROOT / "configs/race-practice-v2.yaml"
 PUBLIC_V1 = PROJECT_ROOT / "configs/race-public-v1.yaml"
 LOCAL_RACE = PROJECT_ROOT / "configs/race/model-local.yaml"
 
@@ -96,7 +96,7 @@ def test_the_transition_time_must_be_positive() -> None:
 
 
 def test_a_version_2_race_sets_it_and_a_version_1_race_does_not(tmp_path: Path) -> None:
-    plan = load_race_plan(PROVISIONAL)
+    plan = load_race_plan(PRACTICE)
     base = race_base_config(load_config(LOCAL_RACE), plan)
     for case in plan.scenarios:
         config = build_race_config(base, plan, case, event_log_path=tmp_path / "e.jsonl")
@@ -157,7 +157,7 @@ def test_no_team_file_can_set_it() -> None:
     assert key in INSTRUCTOR_OWNED
     with pytest.raises(ValueError, match="instructor-owned"):
         Allowlist("widened", (PermittedKey(key),))
-    plan = load_race_plan(PROVISIONAL)
+    plan = load_race_plan(PRACTICE)
     base = race_base_config(load_config(LOCAL_RACE), plan)
     with pytest.raises(OverlayError, match="not permitted"):
         apply_overlay(base, {"planner": {"lane_change_transition_s": 0.5}}, race_allowlist(plan))

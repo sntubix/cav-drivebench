@@ -38,7 +38,7 @@ PROJECT_ROOT = Path(__file__).resolve().parents[1]
 PUBLIC = PROJECT_ROOT / "configs/gates-assignment-4.yaml"
 FIXTURE_BASE = PROJECT_ROOT / "configs/race/model-fixture.yaml"
 VERTEX_BASE = PROJECT_ROOT / "configs/race/model-vertex.yaml"
-RACE = PROJECT_ROOT / "configs/race-public-v2-provisional.yaml"
+RACE = PROJECT_ROOT / "configs/race-practice-v2.yaml"
 PUBLISHED_FAULTS = {
     FaultKind.PROVIDER_TIMEOUT,
     FaultKind.MALFORMED_OUTPUT,
@@ -113,13 +113,13 @@ def test_the_public_gates_drive_every_public_case_before_its_finish() -> None:
 # slow car, so that case's step is the reference controller's. Keyed by the race's
 # id: a changed race fails these tests until its cases are measured again.
 REACHED = {
-    "race-public-v2-provisional-road-b": {
+    "race-practice-v2-road-b": {
         "stopped-straight": (965, 1103),
         "stopped-past-bend": (395, 537),
         "two-stopped": (1691, 1821),
         "slow-ahead": (211, None),
     },
-    "race-hidden-v2-provisional-road-b": {
+    "race-hidden-practice-v2-road-b": {
         "stopped-straight": (1711, 1847),
         "stopped-past-bend": (1610, 1741),
         "two-stopped": (145, 286),
@@ -167,7 +167,7 @@ def test_each_public_scenario_drives_until_its_vehicle_has_been_in_range() -> No
     _check_measured_reach(load_gate_plan(PUBLIC))
 
 
-@pytest.mark.needs("course/instructor/race-hidden-v2-provisional.yaml")
+@pytest.mark.needs("course/instructor/race-hidden-practice-v2.yaml")
 @pytest.mark.instructor
 def test_each_hidden_scenario_drives_until_its_vehicle_has_been_in_range() -> None:
     _check_measured_reach(
@@ -223,7 +223,7 @@ def test_the_fixture_base_is_the_vertex_base_with_recorded_answers() -> None:
 
 
 @pytest.mark.needs(
-    "course/instructor/race-hidden-v2-provisional.yaml", "configs/gates-assignment-4.yaml"
+    "course/instructor/race-hidden-practice-v2.yaml", "configs/gates-assignment-4.yaml"
 )
 @pytest.mark.instructor
 def test_the_hidden_gates_drive_the_hidden_race() -> None:
@@ -241,7 +241,7 @@ def test_the_hidden_gates_drive_the_hidden_race() -> None:
 @pytest.mark.parametrize(
     ("scenarios", "message"),
     [
-        ("  - {id: a, case: nope}\n", "must name a case of race-public-v2"),
+        ("  - {id: a, case: nope}\n", "must name a case of race-practice-v2-road-b"),
         ("  - {id: a, case: empty, map: S}\n", "unknown fields: map"),
         ("  - {id: a, case: empty, horizon: 3001}\n", r"must not exceed its case's \(3000\)"),
         ("  - {id: a, case: empty, horizon: 0}\n", "horizon must be a positive integer"),

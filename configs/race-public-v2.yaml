@@ -1,9 +1,8 @@
-# PROVISIONAL. Assignment 4's public race on road B: one drive past a mixed set of
-# obstacles. The practice slices, configs/race-public-v2-provisional.yaml, give each
-# kind a drive of its own. The road, the groups, the time limit and the request cap
-# may still change. Run it with a race base configuration:
-#   uv run metadrive-starter race --manifest configs/race-public-v2-full-provisional.yaml \
-#     --config configs/race/model-local.yaml --submission submission \
+# Assignment 4's public race on road B: one drive past a mixed set of obstacles.
+# The practice slices, configs/race-practice-v2.yaml, are short drives past one
+# kind each. Run it with a race base configuration:
+#   uv run metadrive-starter race --manifest configs/race-public-v2.yaml \
+#     --config configs/race/model-vertex.yaml --submission submission \
 #     --output-dir tmp/race-full
 #
 # One case, one drive of the road: 4 groups along the route, in the
@@ -18,13 +17,11 @@
 # Lanes differ in length on bends, so two lanes' distances differ by more than the
 # road between them; the gap given for a pair is along the road.
 # Placements are named g<group>-<kind>-..., so a drive's events name their group.
-# The time limit and the request cap are working values for the trial drives
-# to measure; change them here, keeping the cap at one request per least interval.
 #
 # Every case is placed by rule from the road's geometry: the same road, rules
 # and seed (0) place the same cases.
 version: 2
-id: race-public-v2-full-provisional-road-b
+id: race-public-v2-road-b
 visibility: public
 runtime:
   decision_repeat: 5

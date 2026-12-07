@@ -63,7 +63,7 @@ from metadrive_starter.vla.prompting import DefaultObservationBuilder, withhold_
 from metadrive_starter.vla_control import VLACommandRuntime
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
-PROVISIONAL = PROJECT_ROOT / "configs/race-public-v2-provisional.yaml"
+PRACTICE = PROJECT_ROOT / "configs/race-practice-v2.yaml"
 PUBLIC_V1 = PROJECT_ROOT / "configs/race-public-v1.yaml"
 LOCAL_RACE = PROJECT_ROOT / "configs/race/model-local.yaml"
 FIXTURE_CONFIG = PROJECT_ROOT / "configs/demo-vla-fixture.yaml"
@@ -360,7 +360,7 @@ def _allowing_everything(config):
 def test_a_version_2_race_withholds_objects_lights_and_lane_clearance_from_team_code(
     tmp_path, allow
 ) -> None:
-    plan = load_race_plan(PROVISIONAL)
+    plan = load_race_plan(PRACTICE)
     base = race_base_config(allow(load_config(LOCAL_RACE)), plan)
     assert base.vla.request_scene_fields.lane_clearance is True
 
@@ -399,7 +399,7 @@ def test_the_race_base_configurations_state_the_request_the_race_sends(path: str
 def _race_observation_prompts(tmp_path, factory) -> dict[bool, str]:
     """What ``factory``'s builder writes in a version 2 race, with a car alongside
     in the lane to the left and without."""
-    plan = load_race_plan(PROVISIONAL)
+    plan = load_race_plan(PRACTICE)
     base = race_base_config(load_config(LOCAL_RACE), plan)
     config = build_race_config(base, plan, plan.scenarios[0], event_log_path=tmp_path / "e.jsonl")
     withheld = config.vla.request_scene_fields.withheld
@@ -451,7 +451,7 @@ def test_no_team_file_can_set_the_key(tmp_path) -> None:
     assert "vla.team_scene_fields" in INSTRUCTOR_OWNED
     with pytest.raises(ValueError, match="instructor-owned"):
         Allowlist("widened", (PermittedKey("vla.team_scene_fields.objects"),))
-    plan = load_race_plan(PROVISIONAL)
+    plan = load_race_plan(PRACTICE)
     base = race_base_config(load_config(LOCAL_RACE), plan)
     with pytest.raises(OverlayError, match=r"vla\.team_scene_fields\.objects is not permitted"):
         apply_overlay(base, {"vla": {"team_scene_fields": {"objects": True}}}, race_allowlist(plan))

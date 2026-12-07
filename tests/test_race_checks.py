@@ -25,7 +25,7 @@ from metadrive_starter.race import (
 from metadrive_starter.submission import apply_submission_overlay
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
-RACE_V2 = PROJECT_ROOT / "configs/race-public-v2-provisional.yaml"
+RACE_V2 = PROJECT_ROOT / "configs/race-practice-v2.yaml"
 RACE_V1 = PROJECT_ROOT / "configs/race-public-v1.yaml"
 LOCAL = PROJECT_ROOT / "configs/race/model-local.yaml"
 RACE_SETTINGS = """controller:

@@ -11,7 +11,7 @@ no_score: >-
 observation_models:
   - gemini-3.5-flash-lite
 
-# Assignment 4's gates drive the public race's own cases: its road, start lanes,
+# Assignment 4's gates drive the practice slices' own cases: their road, start lanes,
 # placed vehicles and race settings, with your agent.yaml checked under the race's
 # limits. They run only on the race's base configuration with recorded answers,
 # configs/race/model-fixture.yaml, which asks no model and costs nothing, and start
@@ -35,12 +35,11 @@ observation_models:
 # race, and one spends its request budget early. Instructors grade with other
 # cases, placements, faults and timings.
 #
-# The public race is provisional: its road and cases may still change before
-# hand-in. Everything these gates take from it comes through the race key below,
-# so a new road or new cases means editing that one key, the horizons and the fault
+# Everything these gates take from the practice slices comes through the race key
+# below, so a new road or new cases means editing that one key, the horizons and the fault
 # windows (and a scenario's case where a case id changes); a test fails until they
 # are measured again for the new race.
-race: configs/race-public-v2-provisional.yaml
+race: configs/race-practice-v2.yaml
 scenarios:
   - id: empty
     case: empty
