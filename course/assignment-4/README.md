@@ -4,9 +4,8 @@
 
 > Assignment weight: **25%**
 
-Released 4 December 2026. Hand in by 16 December 2026: the course calendar gives
-the exact deadline, and late submissions are not accepted. Run all commands from
-the repository root.
+Hand in by 16 December 2026: the course calendar gives the exact deadline, and
+late submissions are not accepted. Run all commands from the repository root.
 
 **The race.** Your car drives a road to a finish line, past stopped and slow
 vehicles and a closed lane, with no other traffic. The model, a vision-language
