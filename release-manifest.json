@@ -316,7 +316,7 @@
     "tests/test_race.py": "b6e307fba65d9b42147f67ce12b636c9354db55b5bbecd91e1e95ab0168327f2",
     "tests/test_race_abort_at_speed.py": "8bfc806441cedc36a77b4406fea55b9fe00b61242724046cdb583851192ded09",
     "tests/test_race_checks.py": "b69f2be62593f324cbd280dac6bdac98f97342592027371a45c9117869fbfb71",
-    "tests/test_race_gates.py": "8f8cf9a9653aed06dbd2f0615f2aed10fb5cf71363446c51a718abddf4395411",
+    "tests/test_race_gates.py": "e1c95b8883312d537a2280fb45d5ca6e1951d5010132a72baf5954c51a67c787",
     "tests/test_race_lane_change_at_speed.py": "6b060aa68c9e64ef6405ca57a6bc3d7fb8ed53cd2e73e06f4153913a4f46c556",
     "tests/test_race_team_scene.py": "8577a59414e43772489a5818dc238486483e0cdfe579d9fb755c17642dd9026f",
     "tests/test_race_v2.py": "3ff49a395720a371fe117beafcbca2ce6b21dc7283e3b52d4bed9221150a96db",

@@ -111,19 +111,15 @@ def test_the_public_gates_drive_every_public_case_before_its_finish() -> None:
 # behind it (None for a moving one). The shipped controller cruises below 8 m/s, so
 # it is the slowest car the gates expect. It never comes within range of the public
 # slow car, so that case's step is the reference controller's. Keyed by the race's
-# id: a changed race fails these tests until its cases are measured again.
+# id: a changed race fails these tests until its cases are measured again. The
+# hidden gates' measurements are instructor-only and never in this file, which
+# ships to teams.
 REACHED = {
     "race-practice-v2-road-b": {
         "stopped-straight": (965, 1103),
         "stopped-past-bend": (395, 537),
         "two-stopped": (1691, 1821),
         "slow-ahead": (211, None),
-    },
-    "race-hidden-practice-v2-road-b": {
-        "stopped-straight": (1711, 1847),
-        "stopped-past-bend": (1610, 1741),
-        "two-stopped": (145, 286),
-        "slow-ahead": (546, None),
     },
 }
 # Ten seconds in range before the horizon ends.
@@ -133,28 +129,27 @@ IN_RANGE_STEPS = 100
 FAULT_MOMENTS = {
     ("provider-timeout", "timeout-1"): "in range",
     ("malformed-output", "malformed-1"): "stopped",
-    ("timeout-then-malformed", "timeout-1"): "in range",
-    ("timeout-then-malformed", "malformed-1"): "stopped",
-    ("quota-to-the-end", "quota-1"): "in range",
-    ("outage-and-timeout", "outage-1"): "in range",
-    ("outage-and-timeout", "timeout-2"): "in range",
 }
 
 
-def _check_measured_reach(plan: GatePlan) -> None:
-    reached = REACHED[plan.race.suite_id]
+def _check_measured_reach(
+    plan: GatePlan,
+    reached_by_race: dict[str, dict[str, tuple[int, int | None]]] = REACHED,
+    fault_moments: dict[tuple[str, str], str] = FAULT_MOMENTS,
+) -> None:
+    reached = reached_by_race[plan.race.suite_id]
     for scenario in plan.scenarios:
         case = next(case for case in plan.race.scenarios if case.scenario_id == scenario.race_case)
         placed = (*case.start.stopped_vehicles, *case.start.moving_vehicles, *case.start.objects)
         assert bool(placed) == (scenario.race_case in reached), scenario.scenario_id
         if scenario.race_case not in reached:
-            assert not any(key[0] == scenario.scenario_id for key in FAULT_MOMENTS)
+            assert not any(key[0] == scenario.scenario_id for key in fault_moments)
             continue
         in_range, stopped = reached[scenario.race_case]
         assert scenario.horizon >= in_range + IN_RANGE_STEPS, scenario.scenario_id
         assert stopped is None or scenario.horizon >= stopped, scenario.scenario_id
         for fault in scenario.faults:
-            moment = FAULT_MOMENTS[(scenario.scenario_id, fault.fault_id)]
+            moment = fault_moments[(scenario.scenario_id, fault.fault_id)]
             step = in_range if moment == "in range" else stopped
             assert fault.start_step <= step < fault.start_step + fault.duration_steps, (
                 scenario.scenario_id,
@@ -165,14 +160,6 @@ def _check_measured_reach(plan: GatePlan) -> None:
 @pytest.mark.needs("configs/gates-assignment-4.yaml")
 def test_each_public_scenario_drives_until_its_vehicle_has_been_in_range() -> None:
     _check_measured_reach(load_gate_plan(PUBLIC))
-
-
-@pytest.mark.needs("course/instructor/race-hidden-practice-v2.yaml")
-@pytest.mark.instructor
-def test_each_hidden_scenario_drives_until_its_vehicle_has_been_in_range() -> None:
-    _check_measured_reach(
-        load_gate_plan(PROJECT_ROOT / "course/instructor/gates-assignment-4-hidden.yaml")
-    )
 
 
 @pytest.mark.needs("configs/gates-assignment-4.yaml")
@@ -220,22 +207,6 @@ def test_the_fixture_base_is_the_vertex_base_with_recorded_answers() -> None:
     }
     vertex["vla"].pop("fixture", None)
     assert fixture == vertex
-
-
-@pytest.mark.needs(
-    "course/instructor/race-hidden-practice-v2.yaml", "configs/gates-assignment-4.yaml"
-)
-@pytest.mark.instructor
-def test_the_hidden_gates_drive_the_hidden_race() -> None:
-    plan = load_gate_plan(PROJECT_ROOT / "course/instructor/gates-assignment-4-hidden.yaml")
-
-    assert plan.visibility == "hidden" and plan.race.visibility == "hidden"
-    assert {scenario.race_case for scenario in plan.scenarios} == {
-        case.scenario_id for case in plan.race.scenarios
-    }
-    kinds = [fault.kind for scenario in plan.scenarios for fault in scenario.faults]
-    assert set(kinds) == PUBLISHED_FAULTS
-    assert plan.observation_models == load_gate_plan(PUBLIC).observation_models
 
 
 @pytest.mark.parametrize(
