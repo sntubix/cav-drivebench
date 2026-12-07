@@ -1,0 +1,40 @@
+# A version 2 race manifest for tests only: its limits and request values are
+# placeholders, not the race's. The real v2 suites name the chosen road and cases.
+version: 2
+id: test-race-v2-sample
+visibility: public
+runtime:
+  decision_repeat: 5
+  physics_world_step_size: 0.02
+  realtime_factor: 1.0
+
+# How far each opened setting may rise; null states no upper limit.
+open_settings:
+  controller.target_speed_mps: {maximum: 22.22}
+  command_validation.maximum_target_speed_mps: {maximum: 22.22}
+  planner.maximum_lateral_acceleration_mps2: {maximum: 6.0}
+
+requests:
+  # The least time between model requests; a team may only raise it.
+  minimum_interval_s: 2.0
+  # The most requests any one case may make.
+  maximum_per_case: 60
+
+scenarios:
+  # Every version 2 case states its start lane; the car's forces are fixed.
+  - id: sample-finish
+    seed: 7
+    start_lane: 0
+    map: XTOC
+    traffic_density: 0.0
+    obstacle_probability: 0.0
+    horizon: 400
+    arrival_distance_m: 200.0
+
+  - id: sample-inline
+    seed: 8
+    start_lane: 1
+    map: S
+    traffic_density: 0.1
+    obstacle_probability: 0.0
+    horizon: 300

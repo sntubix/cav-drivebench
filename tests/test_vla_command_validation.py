@@ -5,7 +5,11 @@ from dataclasses import replace
 import pytest
 
 from metadrive_starter.perception import LaneRelation, LocalScene, TrackedObject
-from metadrive_starter.safety import CommandDisposition, VLACommandValidator
+from metadrive_starter.safety import (
+    CommandDisposition,
+    CommandValidationSettings,
+    VLACommandValidator,
+)
 from metadrive_starter.vla import HighLevelAction, VLACommand
 
 
@@ -75,10 +79,11 @@ def _scene(
     valid: bool = True,
     left_lane_available: bool | None = True,
     right_lane_available: bool | None = True,
+    ego_speed_mps: float = 10.0,
 ) -> LocalScene:
     return LocalScene(
         timestamp_s=timestamp_s,
-        ego_speed_mps=10.0,
+        ego_speed_mps=ego_speed_mps,
         ego_length_m=4.5,
         ego_width_m=1.8,
         lane_offset_m=0.0,
@@ -561,3 +566,187 @@ def test_in_flight_clearance_fails_closed_on_unusable_scene(
 
     assert clearance.clear is False
     assert reason in clearance.reason
+
+
+# Crawl-out: a car the floor has stopped close behind a stationary object on its own
+# path may leave on a short transition, judged against the gap that transition needs.
+# Off unless the instructor sets `crawl_out_front_gap_m`, as the race does at 2.95 m
+# (ADR-0009, amended 25 November).
+_CRAWL_OUT = CommandValidationSettings(crawl_out_front_gap_m=2.95)
+
+
+def _stopped_car_ahead(gap_m: float, *, lateral_m: float = 0.0) -> TrackedObject:
+    """A stopped car on the ego's path in its own lane, ``gap_m`` bumper to bumper."""
+    centre_m = gap_m + (4.5 + 4.5) / 2.0
+    return TrackedObject(
+        object_id="stopped-car",
+        kind="vehicle",
+        relative_position_m=(centre_m, lateral_m),
+        relative_velocity_mps=(0.0, 0.0),
+        length_m=4.5,
+        width_m=1.8,
+        lane_relation=LaneRelation.SAME,
+        in_path=True,
+        path_distance_m=centre_m,
+        path_cross_track_m=lateral_m,
+    )
+
+
+def _lane_change(relation: LaneRelation) -> HighLevelAction:
+    return (
+        HighLevelAction.CHANGE_LANE_LEFT
+        if relation is LaneRelation.LEFT
+        else HighLevelAction.CHANGE_LANE_RIGHT
+    )
+
+
+@pytest.mark.parametrize(
+    "relation",
+    [LaneRelation.LEFT, LaneRelation.RIGHT],
+    ids=["left", "right"],
+)
+@pytest.mark.parametrize(
+    "stopped",
+    [
+        _stopped_car_ahead(3.0),
+        _stopped_car_ahead(2.99),
+        _ahead(gap_m=3.0),
+        # Stopped just past a block boundary: on the path, without a lane relation.
+        replace(_stopped_car_ahead(3.0), lane_relation=LaneRelation.CROSSING),
+        replace(_stopped_car_ahead(3.0), lane_relation=LaneRelation.UNKNOWN),
+    ],
+    ids=["car-3", "car-2.99", "truck-3", "car-crossing", "car-unknown"],
+)
+def test_car_stopped_behind_a_stopped_car_may_crawl_out_into_a_clear_lane(
+    relation: LaneRelation,
+    stopped: TrackedObject,
+) -> None:
+    # The race's stuck drives: the floor holds the car 2.99 m behind, inside the 12 m
+    # gap, so without crawl-out every later lane change is refused until the horizon.
+    scene = _scene(stopped, ego_speed_mps=0.0)
+    validator = VLACommandValidator(_CRAWL_OUT)
+
+    decision = validator.validate(_command(_lane_change(relation)), scene, now_s=10.0)
+    running = validator.lane_change_clearance(
+        scene,
+        relation,
+        now_s=10.0,
+        include_planned_path=True,
+    )
+
+    assert decision.disposition is CommandDisposition.ACCEPTED
+    assert running.clear is True
+    assert running.crawl_out is True
+
+
+def test_crawl_out_is_off_unless_the_instructor_config_sets_it() -> None:
+    decision = VLACommandValidator().validate(
+        _command(HighLevelAction.CHANGE_LANE_LEFT),
+        _scene(_stopped_car_ahead(3.0), ego_speed_mps=0.0),
+        now_s=10.0,
+    )
+
+    assert decision.disposition is CommandDisposition.REJECTED
+    assert "stopped-car violates lane-change gap" in decision.reasons[0]
+
+
+@pytest.mark.parametrize(
+    "target",
+    [
+        _object("target-ahead", longitudinal_m=8.0, lane_relation=LaneRelation.LEFT),
+        _object("target-beside", longitudinal_m=0.0, lane_relation=LaneRelation.LEFT),
+        _object("target-behind", longitudinal_m=-6.0, lane_relation=LaneRelation.LEFT),
+        # 30 m back at 12 m/s: clear of the 10 m rear gap, 2.1 s from the ego.
+        _object(
+            "target-closing",
+            longitudinal_m=-30.0,
+            relative_speed_mps=12.0,
+            lane_relation=LaneRelation.LEFT,
+        ),
+    ],
+    ids=["ahead", "beside", "behind", "closing-from-behind"],
+)
+def test_crawl_out_keeps_every_rule_for_the_target_lane(target: TrackedObject) -> None:
+    scene = _scene(_stopped_car_ahead(3.0), target, ego_speed_mps=0.0)
+    validator = VLACommandValidator(_CRAWL_OUT)
+
+    decision = validator.validate(
+        _command(HighLevelAction.CHANGE_LANE_LEFT),
+        scene,
+        now_s=10.0,
+    )
+    running = validator.lane_change_clearance(
+        scene,
+        LaneRelation.LEFT,
+        now_s=10.0,
+        include_planned_path=True,
+    )
+
+    assert decision.disposition is CommandDisposition.REJECTED
+    assert running.clear is False
+    assert running.object_id == target.object_id
+
+
+@pytest.mark.parametrize(
+    ("scene", "reason"),
+    [
+        # Still rolling: the 18 m transition, and so the 12 m gap, applies.
+        (_scene(_stopped_car_ahead(3.0), ego_speed_mps=2.0), "violates lane-change gap"),
+        # Closer than the short transition needs.
+        (_scene(_stopped_car_ahead(2.9), ego_speed_mps=0.0), "violates lane-change gap"),
+        # Reversing towards the ego, so not stationary.
+        (
+            _scene(
+                replace(_stopped_car_ahead(3.0), relative_velocity_mps=(-1.0, 0.0)),
+                ego_speed_mps=0.0,
+            ),
+            "violates lane-change gap",
+        ),
+        # Reaching 0.5 m towards the lane being entered, beyond what was measured.
+        (
+            _scene(_stopped_car_ahead(3.0, lateral_m=0.5), ego_speed_mps=0.0),
+            "violates lane-change gap",
+        ),
+    ],
+    ids=["rolling", "too-close", "not-stationary", "towards-target"],
+)
+# A vehicle in the lane beside is never the one being passed: see
+# test_crawl_out_keeps_every_rule_for_the_target_lane for the lane being entered.
+def test_crawl_out_applies_only_at_rest_behind_a_stationary_object(
+    scene: LocalScene,
+    reason: str,
+) -> None:
+    decision = VLACommandValidator(_CRAWL_OUT).validate(
+        _command(HighLevelAction.CHANGE_LANE_LEFT),
+        scene,
+        now_s=10.0,
+    )
+
+    assert decision.disposition is CommandDisposition.REJECTED
+    assert reason in decision.reasons[0]
+
+
+def test_crawl_out_is_not_used_where_the_normal_lane_change_fits() -> None:
+    clearance = VLACommandValidator(_CRAWL_OUT).lane_change_clearance(
+        _scene(_stopped_car_ahead(14.0), ego_speed_mps=0.0),
+        LaneRelation.LEFT,
+        now_s=10.0,
+        include_planned_path=True,
+    )
+
+    assert clearance.clear is True
+    assert clearance.crawl_out is False
+
+
+@pytest.mark.parametrize(
+    "settings",
+    [
+        {"crawl_out_front_gap_m": 0.0},
+        {"crawl_out_front_gap_m": float("nan")},
+        {"crawl_out_front_gap_m": 13.0},
+        {"crawl_out_front_gap_m": 2.5, "crawl_out_maximum_speed_mps": 0.0},
+    ],
+)
+def test_crawl_out_settings_are_checked(settings: dict[str, float]) -> None:
+    with pytest.raises(ValueError, match="crawl_out"):
+        CommandValidationSettings(**settings)

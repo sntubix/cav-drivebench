@@ -74,6 +74,9 @@ class EpisodeReplaySummary:
 class RaceReplaySummary:
     race_output_dir: str
     replays: tuple[EpisodeReplaySummary, ...]
+    # The cases a partial race drove (race --case), as its summary.json states
+    # them; None for a race of every case, whose replay reports as before.
+    cases_run: tuple[str, ...] | None = None
 
     @property
     def successful(self) -> bool:
@@ -82,6 +85,10 @@ class RaceReplaySummary:
     def to_dict(self) -> dict[str, object]:
         value = to_json_value(self)
         assert isinstance(value, dict)
+        if self.cases_run is None:
+            del value["cases_run"]
+        else:
+            value["partial"] = True
         value["successful"] = self.successful
         return value
 
@@ -339,7 +346,22 @@ def replay_race_output(
                 f"artifact contains {replay.scenario_id!r}"
             )
         replays.append(replay)
-    return RaceReplaySummary(race_output_dir=str(root), replays=tuple(replays))
+    return RaceReplaySummary(
+        race_output_dir=str(root),
+        replays=tuple(replays),
+        cases_run=_partial_cases(root),
+    )
+
+
+def _partial_cases(root: Path) -> tuple[str, ...] | None:
+    """The cases a partial race drove, or None for a race of every case."""
+    summary = json.loads((root / "summary.json").read_text(encoding="utf-8"))
+    if summary.get("partial") is not True:
+        return None
+    cases = summary.get("cases_run")
+    if not isinstance(cases, list) or not all(isinstance(case, str) for case in cases):
+        raise EpisodeArtifactError("a partial race summary must list its cases_run")
+    return tuple(cases)
 
 
 def _race_scenario_artifacts(root: Path) -> tuple[tuple[str, Path], ...]:

@@ -376,10 +376,28 @@ floor declines the request and the car keeps its lane: the planner's route canno
 take a car around an object that close, and emergency braking would stop it if it
 tried. A car that has stopped inside the zone stays in its lane, so ask in time.
 
+The race adds one way out, the crawl-out. A car the floor has brought to rest at least
+2.95 m behind a stationary vehicle on its path, with the target lane clear by the same
+gaps and TTC as always, reaches the target lane over 7 m
+(`planner.crawl_out_transition_m`) instead of the usual transition: a sharp start to get past the
+vehicle, then a steady settle into the lane. The floor's own stop leaves about
+3 m, so one refused request costs a stop rather than the race, but asking in time is
+still faster. Nothing in the target lane is judged any more leniently, and
+`agent.yaml` cannot switch the crawl-out on elsewhere.
+
+Every other lane change follows an 18 m transition. In a version 2 race it follows
+the longer of 18 m and 1.6 s of travel at the car's speed when it starts, shortened to
+what the road allows but never under 18 m: at speed a short path is too sharp to
+follow.
+
 After admission, the lane-change coordinator continues checking clearance, route
 generation, progress, timeout, and completion. It may abort an admitted manoeuvre
 when conditions change, or when an object reaching into the target lane comes
-inside its zone. A model request never bypasses continuous local geometry checks.
+inside its zone. In a version 2 race an abort, other than a crawl-out's, that leaves
+the car more than 0.25 m off its lane's centre or turned more than 0.05 rad against it,
+at any speed, returns to its lane over a path as long as the change's own, from where
+the car is. A model request never bypasses continuous local
+geometry checks.
 
 ## Where to go next
 

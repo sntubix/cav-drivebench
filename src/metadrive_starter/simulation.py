@@ -8,7 +8,7 @@ from dataclasses import dataclass, field, replace
 from statistics import median
 from typing import Any
 
-from metadrive_starter.config import AppConfig, ObservationSettings
+from metadrive_starter.config import AppConfig, ObservationSettings, PlannerSettings
 from metadrive_starter.controllers import (
     VehicleController,
     VehicleControllerFactory,
@@ -22,6 +22,7 @@ from metadrive_starter.env import (
     control_timestep_s,
     ego_state_info,
     hold_ego_at_standstill,
+    abort_return_waypoints,
     lane_change_waypoints,
     lane_topology,
     make_env,
@@ -480,6 +481,95 @@ def _nearest_rank_percentile(
     return ordered_values[index]
 
 
+
+def _lane_change_route(
+    env: Any,
+    planner: PlannerSettings,
+    *,
+    lane_offset: int,
+    transition_m: float,
+    crawl_out: bool,
+) -> tuple[list[tuple[float, float]], float]:
+    """The lane change's route and the transition it follows.
+
+    A transition longer than ``planner.lane_change_transition_m``, which only a
+    speed-scaled change takes, is shortened to what the road allows when the target
+    lane or the route ends within it, a spacing at a time, never below that fixed
+    length; at the fixed length the road's refusal stands, as it always has. A refusal
+    carries the last length tried as its ``transition_m``, for the event to record.
+    """
+    shortest_m = min(transition_m, planner.lane_change_transition_m)
+    while True:
+        try:
+            route = lane_change_waypoints(
+                env,
+                planner.waypoint_spacing_m,
+                lane_offset=lane_offset,
+                transition_distance_m=transition_m,
+                crawl_out=crawl_out,
+            )
+            return route, transition_m
+        except (RuntimeError, ValueError) as error:
+            if isinstance(error, ValueError) and transition_m > shortest_m:
+                transition_m = max(shortest_m, transition_m - planner.waypoint_spacing_m)
+                continue
+            error.transition_m = transition_m  # type: ignore[attr-defined]
+            raise
+
+
+# How far off its lane's centre, or how far turned against it, a car must be for an
+# abort to return over a path rather than snap back.
+_OFF_CENTRE_M = 0.25
+_TURNED_RAD = 0.05
+
+
+def _off_its_lane(scene: LocalScene | None) -> bool:
+    """Whether the car is off its lane's centre or turned against it; never without a
+    scene, or with values that are not numbers."""
+    if scene is None:
+        return False
+    offset, heading = scene.lane_offset_m, scene.heading_error_rad
+    return (math.isfinite(offset) and abs(offset) > _OFF_CENTRE_M) or (
+        math.isfinite(heading) and abs(heading) > _TURNED_RAD
+    )
+
+
+def _abort_returns(aborted: bool, *, crawl_out: bool, scene: LocalScene | None) -> bool:
+    """Whether a lane change's end returns over a path, where a version 2 race sets
+    it: an abort, not a crawl-out's, that left the car off its
+    lane's centre or turned against it. A crawl-out's abort snaps back as it always
+    has: at a crawl that never left the road, and the car is beside what it was leaving."""
+    return aborted and not crawl_out and _off_its_lane(scene)
+
+
+def _abort_return_route(
+    env: Any,
+    planner: PlannerSettings,
+    *,
+    transition_m: float,
+    speed_mps: float = 0.0,
+) -> tuple[list[tuple[float, float]], float] | None:
+    """The return path after an aborted lane change, and its length: the longest the
+    road allows, a spacing at a time, never under lane_change_transition_m. None when
+    even that does not fit, so the route snaps back as it always has."""
+    shortest_m = min(transition_m, planner.lane_change_transition_m)
+    while True:
+        try:
+            return (
+                abort_return_waypoints(
+                    env,
+                    planner.waypoint_spacing_m,
+                    transition_distance_m=transition_m,
+                    speed_mps=speed_mps,
+                ),
+                transition_m,
+            )
+        except ValueError:
+            if transition_m <= shortest_m:
+                return None
+            transition_m = max(shortest_m, transition_m - planner.waypoint_spacing_m)
+
+
 def run_simulation(
     config: AppConfig,
     *,
@@ -674,6 +764,8 @@ def _run_live_simulation(
     previous_safety_level: SafetyLevel | None = None
     previous_execution: CommandExecutionDecision | None = None
     previous_target_speed_mps: float | None = None
+    # Whether the lane change under way started as a crawl-out.
+    active_change_crawl_out = False
     previous_control_authority: str | None = None
     # The latest plan's curve speed limit, which the request policy sees.
     previous_route_speed_cap_mps: float | None = None
@@ -683,6 +775,9 @@ def _run_live_simulation(
     control_dt_s = control_timestep_s(config.simulator)
     try:
         observation, info = env.reset()
+        if config.simulator.pinned_map is not None:
+            # A pin that records its road's fingerprint must build exactly that road.
+            config.simulator.pinned_map.check_geometry(env.current_map.road_network)
         arrival_route_m = _arrival_route_m(env, config.scenario.arrival_distance_m)
         if config.scenario.stopped_vehicle_ahead_m is not None:
             actor = spawn_stopped_vehicle_ahead(
@@ -823,7 +918,10 @@ def _run_live_simulation(
             planner.reset(route)
         else:
             route = planner.route
-        future_path = PolylineFuturePath(route)
+        future_path = PolylineFuturePath(
+            route,
+            recovery_distance_m=config.planner.future_path_recovery_distance_m,
+        )
 
         if safety_supervisor is not None or config.vla.enabled:
             adapter_type = (
@@ -858,6 +956,7 @@ def _run_live_simulation(
                 fault_provider=fault_provider,
                 arbiter=arbiter,
                 request_policy=request_policy,
+                team_withheld=config.vla.team_scene_fields.withheld,
             )
         if pacer is not None:
             pacer.reset(simulation_time_s(env))
@@ -1065,22 +1164,50 @@ def _run_live_simulation(
                     lane_change_decisions = [lane_change_decision]
                     rebuilt_route: list[Point2D] | None = None
                     route_lost: EgoLeftRoute | None = None
+                    transition_m: float | None = None
                     if lane_change_decision.phase is LaneChangePhase.STARTED:
                         assert lane_change_decision.source_lane_index is not None
                         assert lane_change_decision.target_lane_index is not None
+                        lane_offset = (
+                            lane_change_decision.target_lane_index
+                            - lane_change_decision.source_lane_index
+                        )
+                        # The floor's own rule says whether this start is clear only
+                        # on the short crawl-out transition (ADR-0009).
+                        crawl_out = (
+                            scene is not None
+                            and lane_change_validator.lane_change_clearance(
+                                scene,
+                                LaneRelation.LEFT
+                                if lane_offset < 0
+                                else LaneRelation.RIGHT,
+                                now_s=now_s,
+                                include_planned_path=True,
+                            ).crawl_out
+                        )
+                        # Known before a refused route turns the start into an abort,
+                        # so that abort is still a crawl-out's.
+                        active_change_crawl_out = bool(crawl_out)
+                        # A crawl-out keeps its own short transition; any other change
+                        # grows with the car's speed in a version 2 race.
+                        transition_m = (
+                            config.planner.crawl_out_transition_m
+                            if crawl_out
+                            else config.planner.lane_change_transition_at(
+                                frame.ego.speed_mps
+                            )
+                        )
                         try:
-                            rebuilt_route = lane_change_waypoints(
+                            rebuilt_route, transition_m = _lane_change_route(
                                 env,
-                                config.planner.waypoint_spacing_m,
-                                lane_offset=(
-                                    lane_change_decision.target_lane_index
-                                    - lane_change_decision.source_lane_index
-                                ),
-                                transition_distance_m=(
-                                    config.planner.lane_change_transition_m
-                                ),
+                                config.planner,
+                                lane_offset=lane_offset,
+                                transition_m=transition_m,
+                                crawl_out=crawl_out,
                             )
                         except (RuntimeError, ValueError) as exc:
+                            # The event records the last length tried.
+                            transition_m = getattr(exc, "transition_m", transition_m)
                             forced_abort_reason = (
                                 f"lane-change route unavailable: {exc}"
                             )
@@ -1092,22 +1219,61 @@ def _run_live_simulation(
 
                     # A start whose route was unavailable is aborted by now, so it
                     # rebuilds the navigation route here too.
+                    return_transition_m: float | None = None
+                    floor_route: list[Point2D] | None = None
                     if lane_change_decision.phase in {
                         LaneChangePhase.COMPLETED,
                         LaneChangePhase.ABORTED,
                     }:
-                        try:
-                            rebuilt_route = navigation_waypoints(
-                                env,
-                                config.planner.waypoint_spacing_m,
-                            )
-                        except EgoLeftRoute as exc:
-                            route_lost = exc
+                        # In a version 2 race an abort that has taken the car off its
+                        # lane's centre, or turned it, returns over a path from where the
+                        # car is (abort_return_transition_s). A crawl-out's abort, one with
+                        # the car still centred, and one without a scene snap back, as
+                        # everywhere else; so does a return the road cannot hold.
+                        returning = _abort_returns(
+                            lane_change_decision.phase is LaneChangePhase.ABORTED,
+                            crawl_out=active_change_crawl_out,
+                            scene=scene,
+                        )
+                        requested_return_m = (
+                            config.planner.abort_return_transition_at(frame.ego.speed_mps)
+                            if returning
+                            else None
+                        )
+                        if requested_return_m is not None:
+                            try:
+                                returned = _abort_return_route(
+                                    env,
+                                    config.planner,
+                                    transition_m=requested_return_m,
+                                    speed_mps=frame.ego.speed_mps,
+                                )
+                            except EgoLeftRoute as exc:
+                                route_lost = exc
+                                returned = None
+                            if returned is not None:
+                                rebuilt_route, return_transition_m = returned
+                        if route_lost is None:
+                            try:
+                                centreline = navigation_waypoints(
+                                    env,
+                                    config.planner.waypoint_spacing_m,
+                                )
+                            except EgoLeftRoute as exc:
+                                route_lost = exc
+                            else:
+                                if rebuilt_route is None:
+                                    rebuilt_route = centreline
+                                else:
+                                    # The floor judges against the lane's centre, as
+                                    # it always has; only the car follows the return.
+                                    floor_route = centreline
+                        active_change_crawl_out = False
                     if rebuilt_route is not None:
                         route = rebuilt_route
                         planner.reset(route)
                         assert future_path is not None
-                        future_path.reset(route)
+                        future_path.reset(floor_route if floor_route is not None else route)
 
                     lane_change_context = {
                         "current_lane_index": current_lane_index,
@@ -1115,7 +1281,11 @@ def _run_live_simulation(
                         "target_lane_offset_m": target_lane_offset_m,
                         "clearance": lane_change_clearance,
                         "forced_abort_reason": forced_abort_reason,
+                        "transition_m": transition_m,
                     }
+                    # Recorded only where a version 2 race sets the abort's return.
+                    if config.planner.abort_return_transition_s is not None:
+                        lane_change_context["return_transition_m"] = return_transition_m
 
                     for transition in lane_change_decisions:
                         lane_changes_started += int(

@@ -89,17 +89,18 @@ class DualSceneObserver:
         *,
         detection_radius_m: float = 50.0,
         corridor_margin_m: float = 0.5,
+        recovery_distance_m: float | None = None,
     ) -> DualSceneObserver:
         return cls(
             oracle=OracleSceneAdapter(
                 detection_radius_m=detection_radius_m,
                 corridor_margin_m=corridor_margin_m,
-                future_path=PolylineFuturePath(route),
+                future_path=PolylineFuturePath(route, recovery_distance_m=recovery_distance_m),
             ),
             lidar=LidarSceneAdapter(
                 detection_radius_m=detection_radius_m,
                 corridor_margin_m=corridor_margin_m,
-                future_path=PolylineFuturePath(route),
+                future_path=PolylineFuturePath(route, recovery_distance_m=recovery_distance_m),
             ),
         )
 

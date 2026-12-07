@@ -6,7 +6,8 @@ Everything teams do not get is withheld here, because repository location is
 not access control: the build leaves out course/instructor/, the maintainer
 documentation, and whatever the release plan holds back until its assignment is
 released, and before writing either release it looks for withheld material that
-escaped, for a student document linking to a withheld file, for a shipped stub
+escaped, for a student document linking to a withheld file, for a shipped gate
+manifest that sends teams to a withheld file, for a shipped stub
 that its marked reference no longer generates, and for credentials, and refuses
 to write anything if it finds one.
 
@@ -81,6 +82,8 @@ _CREDENTIAL_FILE = re.compile(
 # A Markdown link's target: [text](target) or [text](<target> "title").
 _LINK = re.compile(r"\]\(\s*<?([^)\s>]+)>?(?:\s+\"[^\"]*\")?\s*\)")
 _URL_SCHEME = re.compile(r"[A-Za-z][A-Za-z0-9+.-]*:")
+# A repository path in prose, such as course/assignment-4/README.md.
+_REPOSITORY_PATH = re.compile(r"(?<![\w./-])((?:[\w-]+/)+[\w.-]+\.[A-Za-z]+)")
 
 
 class ReleaseError(Exception):
@@ -250,6 +253,7 @@ def _stage_checked(exported: bytes, student: Path, instructor: Path) -> None:
     problems = [
         *_withheld_leaks(student, withheld),
         *_links_to_withheld(student, instructor),
+        *_gate_manifests_naming_withheld_files(student, instructor),
         *_stale_stubs(student, instructor, held),
         *_credentials(instructor),
     ]
@@ -375,6 +379,28 @@ def _links_to_withheld(student: Path, instructor: Path) -> Iterator[str]:
                 continue
             if not (student / linked).exists() and (instructor / linked).exists():
                 yield f"{name} links to {linked}, which the student release leaves out"
+
+
+def _gate_manifests_naming_withheld_files(student: Path, instructor: Path) -> Iterator[str]:
+    """Name every shipped gate manifest whose ``no_score`` sends teams to a file only
+    the instructor tree holds, such as an assignment's brief the release plan holds
+    back, as ``_links_to_withheld`` does for a document's links."""
+    for path, name, data in _files(student):
+        if path.suffix not in {".yaml", ".yml"}:
+            continue
+        try:
+            document = yaml.safe_load(data)
+        except yaml.YAMLError:
+            continue
+        if not isinstance(document, dict) or not isinstance(document.get("no_score"), str):
+            continue
+        for named in _REPOSITORY_PATH.findall(document["no_score"]):
+            if not (student / named).is_file() and (instructor / named).is_file():
+                yield (
+                    f"{name} sends teams to {named}, which the student release leaves "
+                    "out; release that file with it, or hold the manifest beside it in "
+                    f"{RELEASE_PLAN}"
+                )
 
 
 def _stale_stubs(

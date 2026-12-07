@@ -1,0 +1,71 @@
+# PROVISIONAL. Assignment 4's public race on road B: one drive past a mixed set of
+# obstacles. The practice slices, configs/race-public-v2-provisional.yaml, give each
+# kind a drive of its own. The road, the groups, the time limit and the request cap
+# may still change. Run it with a race base configuration:
+#   uv run metadrive-starter race --manifest configs/race-public-v2-full-provisional.yaml \
+#     --config configs/race/model-local.yaml --submission submission \
+#     --output-dir tmp/race-full
+#
+# One case, one drive of the road: 4 groups along the route, in the
+# order the car meets them (lanes count from 0 on the left; start lane 1):
+#   1. slow-ahead: a car keeping 5.4 m/s, starting 61.8 m ahead in lane 1.
+#   2. two-stopped: a stopped car in lane 1 at 602 m and a stopped car in lane 0 at
+#      676 m, 69 m further along the road; lane 2 is the way through.
+#   3. lane-closed: lane 2 closed from 864.2 to 889.2 m by a barrier at each end and
+#      four cones between.
+#   4. stopped-past-bend: a stopped car just past a bend, lane 1 at 1086.7 m.
+# Each distance is along the placement's own lane, as its entry below states it.
+# Lanes differ in length on bends, so two lanes' distances differ by more than the
+# road between them; the gap given for a pair is along the road.
+# Placements are named g<group>-<kind>-..., so a drive's events name their group.
+# The time limit and the request cap are working values for the trial drives
+# to measure; change them here, keeping the cap at one request per least interval.
+#
+# Every case is placed by rule from the road's geometry: the same road, rules
+# and seed (0) place the same cases.
+version: 2
+id: race-public-v2-full-provisional-road-b
+visibility: public
+runtime:
+  decision_repeat: 5
+  physics_world_step_size: 0.02
+  realtime_factor: 1.0
+
+# The cruise speed and the model's speed ceiling may rise with no upper limit;
+# the curve limit may rise to 6 m/s^2.
+open_settings:
+  controller.target_speed_mps: {maximum: null}
+  command_validation.maximum_target_speed_mps: {maximum: null}
+  planner.maximum_lateral_acceleration_mps2: {maximum: 6.0}
+
+requests:
+  # The least time between model requests; a team may only raise it.
+  minimum_interval_s: 2.0
+  # A spending rail only: one request every least interval for the whole time limit.
+  maximum_per_case: 226
+
+# Each case has 450 s (4500 control steps) to reach its finish line,
+# 1400 m along the route. Distances are route metres from the start;
+# lane_offset counts lanes from the start lane.
+scenarios:
+  - id: race
+    seed: 0
+    map_file: configs/maps/SCCSXCSOCTCSCCS-pin1.json
+    traffic_density: 0.0
+    obstacle_probability: 0.0
+    horizon: 4500
+    arrival_distance_m: 1400.0
+    start_lane: 1
+    stopped_vehicles:
+      - {vehicle_id: g2-two-stopped-1, distance_m: 602.0, lane_offset: 0, kind: car}
+      - {vehicle_id: g2-two-stopped-2, distance_m: 676.0, lane_offset: -1, kind: car}
+      - {vehicle_id: g4-stopped-past-bend-car, distance_m: 1086.7, lane_offset: 0, kind: car}
+    moving_vehicles:
+      - {vehicle_id: g1-slow-ahead-car, distance_m: 61.8, speed_mps: 5.4, kind: car}
+    objects:
+      - {object_id: g3-lane-closed-barrier-1, distance_m: 864.2, lane_offset: 1, kind: barrier}
+      - {object_id: g3-lane-closed-cone-1, distance_m: 869.2, lane_offset: 1, kind: cone}
+      - {object_id: g3-lane-closed-cone-2, distance_m: 874.2, lane_offset: 1, kind: cone}
+      - {object_id: g3-lane-closed-cone-3, distance_m: 879.2, lane_offset: 1, kind: cone}
+      - {object_id: g3-lane-closed-cone-4, distance_m: 884.2, lane_offset: 1, kind: cone}
+      - {object_id: g3-lane-closed-barrier-2, distance_m: 889.2, lane_offset: 1, kind: barrier}

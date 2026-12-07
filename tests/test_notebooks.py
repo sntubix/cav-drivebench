@@ -1,5 +1,7 @@
 import json
+import logging
 import re
+import shutil
 import time
 import warnings
 from dataclasses import replace
@@ -8,6 +10,7 @@ from pathlib import Path
 import matplotlib
 import matplotlib.pyplot as plt
 import pytest
+import yaml
 
 from metadrive_starter.cli import main
 from metadrive_starter.config import EventLogSettings, load_config
@@ -17,6 +20,7 @@ from metadrive_starter.gates import (
     MONOTONE_RESTRICTION,
     VALID_OBSERVATIONS,
 )
+from metadrive_starter.overlay import RACE_RAISABLE
 from metadrive_starter.recorded_probes import INTERPRETATION_CATALOG, load_recorded_probes
 from metadrive_starter.simulation import run_simulation
 from metadrive_starter.vla import declined
@@ -47,18 +51,68 @@ def _markdown(notebook: Path) -> str:
     return "\n".join("".join(cell["source"]) for cell in cells if cell["cell_type"] == "markdown")
 
 
+# The notebooks are Assignments 1 to 3's, and apply submission/agent.yaml under
+# Assignment 3's limits. An Assignment 4 hand-in may raise the race's open settings
+# beyond them, under its race manifest's limits, which the race command and the
+# race's gates check. So these tests run the notebooks, and the probe, on a copy of
+# the submission without those settings: the team's code and every other setting.
+_COPY: list[Path] = []
+
+
+@pytest.fixture(autouse=True, scope="module")
+def _a_copy_of_the_submission(tmp_path_factory: pytest.TempPathFactory):
+    _COPY.append(_without_race_settings(tmp_path_factory.mktemp("team") / "submission"))
+    yield
+    _COPY.clear()
+
+
+def _submission_copy() -> Path:
+    return _COPY[-1]
+
+
+def _without_race_settings(copy: Path) -> Path:
+    shutil.copytree(
+        PROJECT_ROOT / "submission",
+        copy,
+        ignore=shutil.ignore_patterns("__pycache__", ".ipynb_checkpoints"),
+    )
+    agent = copy / "agent.yaml"
+    if agent.is_file():
+        overlay = yaml.safe_load(agent.read_text(encoding="utf-8")) or {}
+        for path in RACE_RAISABLE:
+            *sections, leaf = path.split(".")
+            parent = overlay
+            for section in sections:
+                parent = parent.get(section) if isinstance(parent, dict) else None
+            if isinstance(parent, dict):
+                parent.pop(leaf, None)
+        agent.write_text(yaml.safe_dump(overlay), encoding="utf-8")
+    return copy
+
+
 def _run(notebook: Path, edit=lambda source: source) -> dict[str, object]:
     """Run every code cell in order, as Jupyter would, and return the namespace.
 
     ``edit`` may change a cell's source first, as a team editing the cell would.
+    The notebook's SUBMISSION is the copy above.
     """
     matplotlib.use("Agg")
     namespace: dict[str, object] = {"__name__": "__main__"}
-    with warnings.catch_warnings():
-        # The Agg backend cannot show figures; drawing them is enough.
-        warnings.filterwarnings("ignore", "FigureCanvasAgg is non-interactive")
-        for cell in _code_cells(notebook):
-            exec(compile(edit("".join(cell["source"])), str(notebook), "exec"), namespace)
+    shipped = 'SUBMISSION = PROJECT_ROOT / "submission"'
+    copy = f'SUBMISSION = __import__("pathlib").Path({str(_submission_copy())!r})'
+    # A notebook quiets MetaDrive's logger for the session it runs in; a test
+    # run is one session, so put the logger back for the tests after this one.
+    metadrive_log = logging.getLogger("MetaDrive")
+    filters = list(metadrive_log.filters)
+    try:
+        with warnings.catch_warnings():
+            # The Agg backend cannot show figures; drawing them is enough.
+            warnings.filterwarnings("ignore", "FigureCanvasAgg is non-interactive")
+            for cell in _code_cells(notebook):
+                source = "".join(cell["source"]).replace(shipped, copy)
+                exec(compile(edit(source), str(notebook), "exec"), namespace)
+    finally:
+        metadrive_log.filters[:] = filters
     plt.close("all")
     return namespace
 
@@ -98,6 +152,7 @@ def test_course_notebook_runs_and_ships_without_outputs(notebook: Path) -> None:
 
 SHIPPED_CONTROLLER = (PROJECT_ROOT / "submission" / "controller.py").read_text()
 HANDICAP = "self.speed_loop = PID(replace(settings.speed_pid, kp=0.03))"
+PROBE_CONFIG = PROJECT_ROOT / "configs" / "demo-vla-semantic-stopped-vehicle.yaml"
 
 
 @pytest.mark.instructor
@@ -120,8 +175,12 @@ def test_pid_lab_drives_its_own_controller_or_the_submission() -> None:
     assert type(build(settings)).__module__ == "__main__"
     namespace["DRIVE"] = "submission"
     assert type(build(settings)).__module__ == "submission.controller"
-    # The shipped notebook and the shipped submission are the same controller.
-    assert namespace["copied"] is True
+
+
+@pytest.mark.instructor
+def test_the_shipped_pid_lab_and_submission_hold_the_same_controller() -> None:
+    # A team's own work changes either, so only the shipped pair is pinned.
+    assert _run(PID_LAB)["copied"] is True
 
 
 @pytest.mark.instructor
@@ -427,9 +486,9 @@ def test_probe_analysis_reads_a_team_probe_of_the_public_interpretation_scenes(
         [
             "probe",
             "--config",
-            str(PROJECT_ROOT / "configs" / "demo-vla-semantic-stopped-vehicle.yaml"),
+            str(PROBE_CONFIG),
             "--submission",
-            str(PROJECT_ROOT / "submission"),
+            str(_submission_copy()),
             "--infer",
             "--replay-from",
             str(INTERPRETATION_CATALOG),

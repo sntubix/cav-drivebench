@@ -1,0 +1,83 @@
+version: 1
+id: drivebench-gates-assignment-4-public
+visibility: public
+no_score: >-
+  Assignment 4 is marked from the race, never from this run; see "How you are
+  marked" in course/assignment-4/README.md.
+
+# The model the race asks, as its configuration names it (vla.vertex.model_id). The
+# drives answer from a recording, which names no model, so each request is built
+# once more for this one, with request.model_id naming it.
+observation_models:
+  - gemini-3.5-flash-lite
+
+# Assignment 4's gates drive the public race's own cases: its road, start lanes,
+# placed vehicles and race settings, with your agent.yaml checked under the race's
+# limits. They run only on the race's base configuration with recorded answers,
+# configs/race/model-fixture.yaml, which asks no model and costs nothing, and start
+# from it when you give no --config:
+#
+#   uv run metadrive-starter gates --manifest configs/gates-assignment-4.yaml
+#
+# The recorded answer always keeps the lane at 8 m/s, so the car stops behind a
+# stopped vehicle and waits there; your arbiter and request policy keep running
+# while it waits. Each scenario drives its case not to the finish line but until the
+# first vehicle in your lane has been within the safety floor's range for at least
+# 10 s, even with the shipped controller, which is slower than 8 m/s. A gate catches
+# what breaks a run, never how well it drives, so a case that crashes, leaves the
+# road or does not arrive fails no gate. Only a run that stops on an error does.
+#
+# One more gate reads your files without running them: every module they import
+# is the standard library, metadrive_starter, a module of your own in submission/,
+# or something the project already installs. Grading installs nothing else.
+#
+# Two fault scenarios fail every request in a window, as a provider can during the
+# race, and one spends its request budget early. Instructors grade with other
+# cases, placements, faults and timings.
+#
+# The public race is provisional: its road and cases may still change before
+# hand-in. Everything these gates take from it comes through the race key below,
+# so a new road or new cases means editing that one key, the horizons and the fault
+# windows (and a scenario's case where a case id changes); a test fails until they
+# are measured again for the new race.
+race: configs/race-public-v2-provisional.yaml
+scenarios:
+  - id: empty
+    case: empty
+    horizon: 600
+  # A stopped car in your lane at 663 m, in range after about 100 s.
+  - id: stopped-straight
+    case: stopped-straight
+    horizon: 1200
+  - id: stopped-past-bend
+    case: stopped-past-bend
+    horizon: 600
+  # Two stopped cars, the first in your lane at 1,160 m, in range after about 170 s.
+  - id: two-stopped
+    case: two-stopped
+    horizon: 1950
+  # A car ahead at 6.5 m/s, which a car holding the recording's 8 m/s brings into
+  # range after about 20 s.
+  - id: slow-ahead
+    case: slow-ahead
+    horizon: 600
+  # Three requests, then the budget is spent: your request policy and arbiter keep
+  # running with requests_remaining at 0 for the rest of the drive.
+  - id: spent-budget
+    case: empty
+    horizon: 300
+    request_budget: 3
+  # Every request in a 10 s window times out as the stopped car past the bend comes
+  # into range.
+  - id: provider-timeout
+    case: stopped-past-bend
+    horizon: 600
+    faults:
+      - {id: timeout-1, kind: provider_timeout, start_step: 350, duration_steps: 100}
+  # Answers arrive in a form the decoder refuses while the car stops behind the
+  # stopped car past the bend.
+  - id: malformed-output
+    case: stopped-past-bend
+    horizon: 600
+    faults:
+      - {id: malformed-1, kind: malformed_output, start_step: 480, duration_steps: 100}

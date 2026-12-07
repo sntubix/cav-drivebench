@@ -198,6 +198,7 @@ def drive_request_policy(
         camera=_GreyCamera(),  # type: ignore[arg-type]
         fault_provider=fault_provider,
         request_policy=policy,
+        team_withheld=config.vla.team_scene_fields.withheld,
     )
     cruise_speed_mps = config.controller.target_speed_mps
     fault_specs = tuple(

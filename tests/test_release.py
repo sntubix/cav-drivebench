@@ -578,3 +578,53 @@ def test_a_release_plan_may_hold_only_paths_in_the_commit(tmp_path: Path) -> Non
 
     with pytest.raises(ReleaseError, match="course/assignment-9 is not in the released commit"):
         build_releases(repository, tmp_path / "dist")
+
+
+GATES_POINTING_AT_A_BRIEF = (
+    "version: 1\nvisibility: public\nno_score: >-\n  Marked from the race; see \"How you\n"
+    "  are marked\" in course/assignment-9/README.md.\nscenarios: []\n"
+)
+
+
+@pytest.mark.parametrize(
+    ("extra", "refused"),
+    [
+        # A path the commit lacks altogether is no withheld file.
+        ({}, False),
+        ({"course/assignment-9/README.md": "# Assignment 9\n"}, False),
+        (
+            {
+                "course/assignment-9/README.md": "# Assignment 9\n",
+                "course/instructor/release-plan.yaml": "held: [course/assignment-9]\n",
+            },
+            True,
+        ),
+        (
+            {
+                "course/assignment-9/README.md": "# Assignment 9\n",
+                "course/instructor/release-plan.yaml": (
+                    "held: [course/assignment-9, configs/gates-assignment-9.yaml]\n"
+                ),
+            },
+            False,
+        ),
+    ],
+    ids=["brief-not-written", "brief-shipped", "brief-held", "both-held"],
+)
+def test_releases_refuse_a_gate_manifest_sending_teams_to_a_withheld_file(
+    tmp_path: Path, extra: dict[str, str], refused: bool
+) -> None:
+    repository = _repository(
+        tmp_path / "repository",
+        {"configs/gates-assignment-9.yaml": GATES_POINTING_AT_A_BRIEF, **extra},
+    )
+
+    if not refused:
+        build_releases(repository, tmp_path / "dist")
+        return
+    with pytest.raises(ReleaseError, match="refusing to release") as error:
+        build_releases(repository, tmp_path / "dist")
+    assert (
+        "configs/gates-assignment-9.yaml sends teams to course/assignment-9/README.md"
+        in str(error.value)
+    )

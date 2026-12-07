@@ -398,6 +398,10 @@ Your account needs permission to send Gemini requests on that project
 `text_round_trip` with `IAM_PERMISSION_DENIED`, ask them to check that grant before
 anything else.
 
+You never need the Google Cloud Console, `gcloud config set project` or `gcloud init`:
+`.env` and the sign-in above are all a run uses. If you open the Console, it shows your
+project, its folder and its member list, and nothing inside it; that is expected.
+
 A sign-in can expire: Google may ask for a new one within a day. Every request then
 fails, and `cloud-check` stops at `text_round_trip` with `RefreshError` and the command
 to run. Run `gcloud auth application-default login` again; nothing else has changed.

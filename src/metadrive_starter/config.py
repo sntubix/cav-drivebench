@@ -6,11 +6,12 @@ import math
 import re
 from dataclasses import asdict, dataclass, field, fields, replace
 from pathlib import Path
-from typing import Any
+from typing import Any, ClassVar
 
 import yaml
 
 from metadrive_starter.faults import FaultSpec
+from metadrive_starter.pinned_map import PinnedMap, pinned_map_from_dict
 from metadrive_starter.prompt_policy import normalize_prompt_policy
 from metadrive_starter.safety import CommandValidationSettings, SafetySettings
 
@@ -81,6 +82,11 @@ def _instructor_pid(loop: str) -> PIDSettings:
     return PIDSettings(**instructor_pid_values()[loop])
 
 
+# MetaDrive's ego vehicle models this project drives: its default car, whose forces
+# are drawn from the seed, and the same car with fixed forces (engine 800, brake 150).
+VEHICLE_MODELS = ("default", "static_default")
+
+
 @dataclass
 class SimulatorSettings:
     map: str = "XTOC"
@@ -102,8 +108,34 @@ class SimulatorSettings:
     out_of_road_done: bool = True
     crash_vehicle_done: bool = True
     crash_object_done: bool = True
+    # A road fixed in a pinned map file; None draws the road from `map` and the seed.
+    # When set, `map` is only its label, the pinned blocks' letters.
+    pinned_map: PinnedMap | None = None
+    # The ego's start lane on its first road, by MetaDrive's lane index; None lets
+    # MetaDrive draw it from the seed. A version 2 race case states it.
+    spawn_lane: int | None = None
+    # The ego's MetaDrive vehicle model. None keeps MetaDrive's default car, whose
+    # engine and brake forces are drawn from the seed; "static_default" is the same
+    # car with fixed forces, as every version 2 race case drives.
+    vehicle_model: str | None = None
 
     def __post_init__(self) -> None:
+        if self.spawn_lane is not None and not _non_negative_integer(self.spawn_lane):
+            raise ValueError("simulator.spawn_lane must be a non-negative integer or null")
+        if self.vehicle_model is not None and self.vehicle_model not in VEHICLE_MODELS:
+            raise ValueError(
+                "simulator.vehicle_model must be one of "
+                + ", ".join(VEHICLE_MODELS)
+                + " or null"
+            )
+        if self.pinned_map is not None:
+            if not isinstance(self.pinned_map, PinnedMap):
+                raise ValueError("simulator.pinned_map must be a pinned map")
+            if self.map != self.pinned_map.block_string:
+                raise ValueError(
+                    f"simulator.map must be {self.pinned_map.block_string!r}, the "
+                    "pinned map's block letters, when simulator.pinned_map is set"
+                )
         if not isinstance(self.random_traffic, bool):
             raise ValueError("simulator.random_traffic must be a boolean")
         if self.spawn_longitude_m is not None and not _non_negative_finite(
@@ -260,13 +292,16 @@ class RequestSceneFields:
     traffic_controls: bool = True
     objects: bool = True
 
+    # The configuration key these settings are read from, for messages.
+    KEY: ClassVar[str] = "vla.request_scene_fields"
+
     def __post_init__(self) -> None:
         for item in fields(self):
             if not isinstance(getattr(self, item.name), bool):
-                raise ValueError(f"vla.request_scene_fields.{item.name} must be a boolean")
+                raise ValueError(f"{self.KEY}.{item.name} must be a boolean")
         if self.lane_clearance and not self.lanes:
             raise ValueError(
-                "vla.request_scene_fields.lane_clearance needs lanes: a lane observed "
+                f"{self.KEY}.lane_clearance needs lanes: a lane observed "
                 "clear is a lane that exists"
             )
 
@@ -274,6 +309,22 @@ class RequestSceneFields:
     def withheld(self) -> frozenset[str]:
         """The fields the request leaves out."""
         return frozenset(item.name for item in fields(self) if not getattr(self, item.name))
+
+
+@dataclass(frozen=True)
+class TeamSceneFields(RequestSceneFields):
+    """Which measured-scene fields the team seams other than the observation receive:
+    the arbiter (``arbitrate`` and ``review``) and the request policy.
+
+    Instructor-owned, like ``vla.request_scene_fields``, and the same four fields. A
+    withheld field reaches no team code, so a team learns of it only from the image,
+    through the model. The safety floor, command validation and everything else
+    instructor-owned keep the whole measured scene. The defaults carry all of it, as
+    DriveBench always has; a version 2 race withholds objects, traffic controls and
+    lane clearance.
+    """
+
+    KEY: ClassVar[str] = "vla.team_scene_fields"
 
 
 @dataclass(frozen=True)
@@ -293,6 +344,7 @@ class VLASettings:
     vertex: VertexProviderSettings = field(default_factory=VertexProviderSettings)
     fixture: FixtureProviderSettings = field(default_factory=FixtureProviderSettings)
     request_scene_fields: RequestSceneFields = field(default_factory=RequestSceneFields)
+    team_scene_fields: TeamSceneFields = field(default_factory=TeamSceneFields)
 
     def __post_init__(self) -> None:
         if not isinstance(self.enabled, bool):
@@ -334,6 +386,8 @@ class VLASettings:
             raise ValueError("vla.fixture must be Fixture provider settings")
         if not isinstance(self.request_scene_fields, RequestSceneFields):
             raise ValueError("vla.request_scene_fields must be request scene field settings")
+        if not isinstance(self.team_scene_fields, TeamSceneFields):
+            raise ValueError("vla.team_scene_fields must be team scene field settings")
 
     @property
     def requested_model_id(self) -> str | None:
@@ -414,11 +468,59 @@ class PlannerSettings:
     minimum_curve_speed_mps: float = 4.0
     lane_change_enabled: bool = False
     lane_change_transition_m: float = 18.0
+    # When set, a lane change's transition grows with the car's speed when it starts:
+    # this many seconds of travel, never less than lane_change_transition_m. Unset, every
+    # change takes lane_change_transition_m, as Assignments 1 to 3 are measured; a
+    # version 2 race sets it (race.RACE_LANE_CHANGE_TRANSITION_S). Instructor-owned.
+    lane_change_transition_s: float | None = None
+    # When set, an aborted lane change that left the car off its lane's centre or
+    # turned against it (not a crawl-out's) returns to the lane the car is measured in
+    # over a path from where the car is, over this many seconds of travel and never
+    # less than lane_change_transition_m; the planner's curve limit follows that path,
+    # while the floor still judges against the lane's centre. Its start follows the
+    # car's heading no further than the car needs to turn back
+    # (env.return_outward_allowance_m). Unset, the route snaps to that lane's centreline, as
+    # Assignments 1 to 3 are measured; a version 2 race sets it
+    # (race.RACE_ABORT_RETURN_TRANSITION_S). Instructor-owned.
+    abort_return_transition_s: float | None = None
+    # How far a crawl-out takes to reach the target lane's centre, used only when
+    # command_validation.crawl_out_front_gap_m admits one (ADR-0009). Its shape is
+    # env.crawl_out_blend: the rise of a 6 m lane change, then a steady settle.
+    crawl_out_transition_m: float = 7.0
     lane_change_timeout_s: float = 8.0
     lane_change_completion_tolerance_m: float = 0.6
     default_route: list[tuple[float, float]] = field(
         default_factory=lambda: [(0.0, 0.0), (50.0, 0.0), (100.0, 0.0)]
     )
+    # The safety floor's route tracker (PolylineFuturePath) searches the whole route
+    # ahead once the nearest point in its window is farther than this from the ego,
+    # so it finds an ego it lost on a stretch with nothing in range. Unset, it
+    # searches its window only, as Assignments 1 to 3 are measured; the race sets it.
+    # Instructor-owned.
+    future_path_recovery_distance_m: float | None = None
+
+    def abort_return_transition_at(self, speed_mps: float) -> float | None:
+        """The return path an aborted lane change at ``speed_mps`` follows, or None
+        when abort_return_transition_s is unset and the route snaps back."""
+        if self.abort_return_transition_s is None:
+            return None
+        if not math.isfinite(speed_mps):
+            return self.lane_change_transition_m
+        return max(
+            self.lane_change_transition_m,
+            self.abort_return_transition_s * max(0.0, float(speed_mps)),
+        )
+
+    def lane_change_transition_at(self, speed_mps: float) -> float:
+        """The transition a lane change starting at ``speed_mps`` follows: the fixed
+        length, or, with lane_change_transition_s set, that many seconds of travel when
+        that is longer."""
+        if self.lane_change_transition_s is None or not math.isfinite(speed_mps):
+            return self.lane_change_transition_m
+        return max(
+            self.lane_change_transition_m,
+            self.lane_change_transition_s * max(0.0, float(speed_mps)),
+        )
 
     def __post_init__(self) -> None:
         if self.route_source not in {"map", "waypoints"}:
@@ -439,6 +541,7 @@ class PlannerSettings:
             raise ValueError("planner.lane_change_enabled must be a boolean")
         for name in (
             "lane_change_transition_m",
+            "crawl_out_transition_m",
             "lane_change_timeout_s",
             "lane_change_completion_tolerance_m",
         ):
@@ -446,6 +549,19 @@ class PlannerSettings:
                 raise ValueError(f"planner.{name} must be finite and positive")
         if self.lane_change_enabled and self.route_source != "map":
             raise ValueError("planner lane changes require route_source 'map'")
+        for name in (
+            "lane_change_transition_s",
+            "abort_return_transition_s",
+        ):
+            value = getattr(self, name)
+            if value is not None and not _positive_finite(value):
+                raise ValueError(f"planner.{name} must be finite and positive or null")
+        if self.future_path_recovery_distance_m is not None and not _positive_finite(
+            self.future_path_recovery_distance_m
+        ):
+            raise ValueError(
+                "planner.future_path_recovery_distance_m must be finite and positive or null"
+            )
 
 
 @dataclass
@@ -771,7 +887,30 @@ class AppConfig:
             )
 
     def to_dict(self) -> dict[str, Any]:
-        return asdict(self)
+        value = asdict(self)
+        # Without a pinned map the dict stays exactly what it was before pinned maps,
+        # so every recorded config and its hash keep their bytes.
+        pinned_map = self.simulator.pinned_map
+        if pinned_map is None:
+            del value["simulator"]["pinned_map"]
+        else:
+            value["simulator"]["pinned_map"] = pinned_map.to_dict()
+        # The same for a fixed start, which only a version 2 race case sets.
+        for name in ("spawn_lane", "vehicle_model"):
+            if value["simulator"][name] is None:
+                del value["simulator"][name]
+        # And for the team's scene, which only a version 2 race narrows.
+        if self.vla.team_scene_fields == TeamSceneFields():
+            del value["vla"]["team_scene_fields"]
+        # And for the speed-scaled lane change and its abort, which only a version 2
+        # race sets.
+        for name in (
+            "lane_change_transition_s",
+            "abort_return_transition_s",
+        ):
+            if getattr(self.planner, name) is None:
+                del value["planner"][name]
+        return value
 
 
 def load_config(path: Path | str = "configs/default.yaml") -> AppConfig:
@@ -797,7 +936,10 @@ def _refuse_pid_values(data: object, path: Path) -> None:
 
 
 def config_from_dict(data: dict[str, Any]) -> AppConfig:
-    simulator = SimulatorSettings(**data.get("simulator", {}))
+    simulator_data = dict(data.get("simulator", {}))
+    if simulator_data.get("pinned_map") is not None:
+        simulator_data["pinned_map"] = pinned_map_from_dict(simulator_data["pinned_map"])
+    simulator = SimulatorSettings(**simulator_data)
     camera = CameraSettings(**data.get("camera", {}))
     display = DisplaySettings(**data.get("display", {}))
     vla_data = data.get("vla", {})
@@ -805,16 +947,18 @@ def config_from_dict(data: dict[str, Any]) -> AppConfig:
     vertex = VertexProviderSettings(**vla_data.get("vertex", {}))
     fixture = FixtureProviderSettings(**vla_data.get("fixture", {}))
     request_scene_fields = RequestSceneFields(**vla_data.get("request_scene_fields", {}))
+    team_scene_fields = TeamSceneFields(**vla_data.get("team_scene_fields", {}))
     vla = VLASettings(
         **{
             key: value
             for key, value in vla_data.items()
-            if key not in {"http", "vertex", "fixture", "request_scene_fields"}
+            if key not in {"http", "vertex", "fixture", "request_scene_fields", "team_scene_fields"}
         },
         http=http,
         vertex=vertex,
         fixture=fixture,
         request_scene_fields=request_scene_fields,
+        team_scene_fields=team_scene_fields,
     )
     observation_data = dict(data.get("observation", {}))
     scene_fields = SceneFieldSettings(**observation_data.pop("scene_fields", {}))
@@ -942,6 +1086,7 @@ _PLANNER_FLOATS = (
     "maximum_lateral_acceleration_mps2",
     "minimum_curve_speed_mps",
     "lane_change_transition_m",
+    "crawl_out_transition_m",
     "lane_change_timeout_s",
     "lane_change_completion_tolerance_m",
 )
@@ -962,6 +1107,17 @@ def _planner_values(data: dict[str, Any]) -> dict[str, Any]:
         values["default_route"] = [
             (float(point[0]), float(point[1])) for point in data["default_route"]
         ]
+    for name in (
+        "lane_change_transition_s",
+        "abort_return_transition_s",
+    ):
+        if name in data:
+            values[name] = None if data[name] is None else float(data[name])
+    if "future_path_recovery_distance_m" in data:
+        recovery = data["future_path_recovery_distance_m"]
+        values["future_path_recovery_distance_m"] = (
+            None if recovery is None else float(recovery)
+        )
     return values
 
 

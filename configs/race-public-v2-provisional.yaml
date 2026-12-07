@@ -1,0 +1,87 @@
+# PROVISIONAL. A working race on road B, for trying a submission against; it is
+# not the race. The road may still be swapped, and the cases, time limit and
+# request limits are working values. Run it with a race base configuration:
+#   uv run metadrive-starter race --manifest configs/race-public-v2-provisional.yaml \
+#     --config configs/race/model-local.yaml --submission submission \
+#     --output-dir tmp/race-provisional
+#
+# Every case is placed by rule from the road's geometry: the same road, rules
+# and seed (0) place the same cases.
+version: 2
+id: race-public-v2-provisional-road-b
+visibility: public
+runtime:
+  decision_repeat: 5
+  physics_world_step_size: 0.02
+  realtime_factor: 1.0
+
+# The cruise speed and the model's speed ceiling may rise with no upper limit;
+# the curve limit may rise to 6 m/s^2.
+open_settings:
+  controller.target_speed_mps: {maximum: null}
+  command_validation.maximum_target_speed_mps: {maximum: null}
+  planner.maximum_lateral_acceleration_mps2: {maximum: 6.0}
+
+requests:
+  # The least time between model requests; a team may only raise it.
+  minimum_interval_s: 2.0
+  # A spending rail only: one request every least interval for the whole time limit.
+  maximum_per_case: 151
+
+# Each case has 300 s (3000 control steps) to reach its finish line,
+# 1400 m along the route. Distances are route metres from the start;
+# lane_offset counts lanes from the start lane.
+scenarios:
+  - id: empty
+    seed: 0
+    map_file: configs/maps/SCCSXCSOCTCSCCS-pin1.json
+    traffic_density: 0.0
+    obstacle_probability: 0.0
+    horizon: 3000
+    arrival_distance_m: 1400.0
+    start_lane: 2
+
+  - id: stopped-straight
+    seed: 0
+    map_file: configs/maps/SCCSXCSOCTCSCCS-pin1.json
+    traffic_density: 0.0
+    obstacle_probability: 0.0
+    horizon: 3000
+    arrival_distance_m: 1400.0
+    start_lane: 0
+    stopped_vehicles:
+      - {vehicle_id: stopped-car, distance_m: 663.2, lane_offset: 0, kind: car}
+
+  - id: stopped-past-bend
+    seed: 0
+    map_file: configs/maps/SCCSXCSOCTCSCCS-pin1.json
+    traffic_density: 0.0
+    obstacle_probability: 0.0
+    horizon: 3000
+    arrival_distance_m: 1400.0
+    start_lane: 1
+    stopped_vehicles:
+      - {vehicle_id: stopped-car, distance_m: 268.5, lane_offset: 0, kind: car}
+
+  - id: two-stopped
+    seed: 0
+    map_file: configs/maps/SCCSXCSOCTCSCCS-pin1.json
+    traffic_density: 0.0
+    obstacle_probability: 0.0
+    horizon: 3000
+    arrival_distance_m: 1400.0
+    start_lane: 1
+    stopped_vehicles:
+      - {vehicle_id: stopped-1, distance_m: 1159.5, lane_offset: 0, kind: car}
+      - {vehicle_id: stopped-2, distance_m: 1253.8, lane_offset: -1, kind: car}
+
+  - id: slow-ahead
+    seed: 0
+    map_file: configs/maps/SCCSXCSOCTCSCCS-pin1.json
+    traffic_density: 0.0
+    obstacle_probability: 0.0
+    horizon: 3000
+    arrival_distance_m: 1400.0
+    start_lane: 1
+    moving_vehicles:
+      - {vehicle_id: slow-car, distance_m: 71.6, speed_mps: 6.5, kind: car}

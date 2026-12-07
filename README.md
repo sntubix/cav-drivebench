@@ -13,6 +13,7 @@ boundaries around it.
    - [Assignment 1: PID control](course/assignment-1/README.md)
    - [Assignment 2: Observation and arbitration](course/assignment-2/README.md)
    - [Assignment 3: Request cadence and cloud operation](course/assignment-3/README.md)
+   - [Assignment 4: The race](course/assignment-4/README.md)
 3. Write your work in `submission/`, [check it](docs/getting-started.md#check-your-work)
    with the `gates` command the brief gives, and
    [hand it in](docs/getting-started.md#hand-in) on Moodle.
@@ -29,7 +30,7 @@ drives from the first day:
 | 1. PID control | `controller.py` | steering, throttle, and brake from tracking errors | 15% |
 | 2. Observation and arbitration | `observation.py`, `arbitration.py` | what the model sees, and how far to trust its assessment | 30% |
 | 3. Request cadence and cloud | `request_policy.py` | when to ask the model, within a request budget | 30% |
-| 4. Race | no new code | tuning only | 25% |
+| 4. Race | all of `submission/`, improved for the race | how fast your car finishes the race | 25% |
 
 The four assignments make up 60% of the project grade, in the weights above,
 and the oral defence at the end of the project makes up the other 40%. Each
@@ -54,6 +55,12 @@ enforce request caps. Students do not provision cloud projects or administer bil
 - From Assignment 2 on: [VLA pipeline and authority](docs/vla-pipeline.md),
   [Model providers](docs/model-providers.md), and
   [Evaluation and replay](docs/evaluation.md).
+- Assignment 4's practice slices are the provisional version 2 manifest,
+  [`configs/race-public-v2-provisional.yaml`](configs/race-public-v2-provisional.yaml),
+  and its public race is
+  [`configs/race-public-v2-full-provisional.yaml`](configs/race-public-v2-full-provisional.yaml);
+  [its brief](course/assignment-4/README.md) describes both. The version 1
+  manifests are the earlier race suites.
 
 <details>
 <summary>Repository layout</summary>
@@ -73,6 +80,7 @@ submission/                      team-owned code, starting from working stubs
 course/assignment-1/             Assignment 1 brief and PID lab notebook
 course/assignment-2/             Assignment 2 brief and its two notebooks
 course/assignment-3/             Assignment 3 brief and its request timing notebook
+course/assignment-4/             Assignment 4 brief and its race diagrams
 fixtures/                        recorded probe scenes, and model answers the gates and demos replay
 ```
 

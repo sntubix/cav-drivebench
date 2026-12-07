@@ -302,7 +302,17 @@ controller instead.
 
 ## Reproducible public and hidden race suites
 
-The public race is the student practice and tuning set:
+Assignment 4's public race is the provisional version 2 manifest,
+[`configs/race-public-v2-provisional.yaml`](../configs/race-public-v2-provisional.yaml):
+road B and five cases, driven by the model with the safety floor on. It is
+provisional: its road and cases may still change before hand-in, so pass it to
+`race` by name with `--manifest`; the commands below in
+[Check race settings and drive one case](#check-race-settings-and-drive-one-case)
+show how. `race` without `--manifest` still drives version 1.
+
+The version 1 manifests, [`configs/race-public-v1.yaml`](../configs/race-public-v1.yaml) and its hidden twin, are the
+earlier race suites, kept exactly as published. Version 1's public race is driven
+like this:
 
 ```bash
 uv run metadrive-starter race \
@@ -313,8 +323,9 @@ uv run metadrive-starter race \
 ```
 
 Each case fixes its map, seed, traffic pattern, obstacle probability, stopped
-vehicle, timing, and horizon. Controller, planner, safety, prompt, provider, and
-request policy remain student inputs. The scoring path is headless so rendering
+vehicle, timing, and horizon, and every case switches on the safety floor's
+[crawl-out](vla-pipeline.md#lane-change-authority). Controller, planner, safety,
+prompt, provider, and request policy remain student inputs. The scoring path is headless so rendering
 does not distort model latency.
 
 Each scenario records a complete MetaDrive episode under
@@ -335,6 +346,47 @@ receive only the approved aggregate feedback defined by the course.
 
 Published race versions are immutable. Change cases or locked runtime fields by
 creating a new version rather than editing the existing manifest.
+
+### Check race settings and drive one case
+
+A version 2 race lets `agent.yaml` raise the cruise speed, the model's speed
+ceiling and the curve limit, each up to its manifest's limit, which the plain
+`config` command refuses because it applies Assignment 3's limits. Print what the
+race drives instead, which checks your `agent.yaml` under the race's limits and
+loads your code, with no drive and no model:
+
+```bash
+uv run metadrive-starter config --race configs/race-public-v2-provisional.yaml \
+  --config configs/race/model-local.yaml --submission submission
+```
+
+Add `--case two-stopped` to print one case's whole configuration, its road, start
+lane and placed vehicles included.
+
+To drive the race without a model, at no cost, start from
+[`configs/race/model-fixture.yaml`](../configs/race/model-fixture.yaml): the race's own base configuration with recorded
+answers that keep the lane at 8 m/s. It tests that your code runs through a race
+case, not how it drives: the recording never changes lane, so behind a stopped car
+it waits until the time limit.
+
+```bash
+uv run metadrive-starter race --manifest configs/race-public-v2-provisional.yaml \
+  --config configs/race/model-fixture.yaml --submission submission \
+  --case stopped-straight --output-dir tmp/race-offline-01
+```
+
+`race --case` drives only the cases you name; repeat it to pick several. Each case
+is the same drive as in a run of every case, and `summary.json` records
+`"partial": true` and `cases_run`; a run of every case has no `partial` field at
+all, and `race-replay` of a partial run says it was partial. A stuck case asks the
+model until its request limit, so one case at a time costs less while you iterate;
+before handing in, drive them all:
+
+```bash
+uv run metadrive-starter race --manifest configs/race-public-v2-provisional.yaml \
+  --config configs/race/model-vertex.yaml --submission submission \
+  --case stopped-straight --output-dir tmp/race-stopped-01
+```
 
 ## Event logging and decision replay
 

@@ -79,9 +79,33 @@ validity, geometric clearance, and emergency braking. Distinct from arbitration,
 which sits above it and may be stricter.
 _Avoid_: safety layer, validator, supervisor
 
+**Crawl-out**:
+A lane change from rest past a stationary vehicle that the safety floor has stopped the
+ego close behind, on a much shorter transition than a lane change at speed. Only an
+instructor configuration switches it on; the race does.
+_Avoid_: escape, pass-out
+
 **Monotone restriction**:
 The invariant that every student-owned layer may only remove authority, never grant
 it. A broken submission can therefore be over-conservative but never unsafe.
+
+### The road
+
+**Block**:
+One piece of road the simulator generates a map from: a straight, a curve, an
+intersection, a T-junction, a roundabout, a merge, and so on.
+_Avoid_: segment, tile
+
+**Map**:
+The road network a scenario drives on. Its identity is its geometry, not its seed: the
+same blocks and lane layout under another seed are usually another map, but can be the
+same one, and a pinned map keeps one road while the seed still moves traffic, obstacles,
+and the spawn.
+_Avoid_: track, level, layout
+
+**Route**:
+The ego's path through a map, from its spawn to its destination.
+_Avoid_: course, track, lap
 
 ### Evaluation
 

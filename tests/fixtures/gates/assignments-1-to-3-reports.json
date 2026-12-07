@@ -1,0 +1,273 @@
+{
+ "configs/gates-assignment-1.yaml": {
+  "no_score": null,
+  "partial": false,
+  "passed": false,
+  "plan_id": "drivebench-gates-assignment-1-public",
+  "results": [
+   {
+    "detail": "",
+    "gate": "submission loads",
+    "status": "passed"
+   },
+   {
+    "detail": "every control output stayed within [-1, 1]",
+    "gate": "bounded control outputs",
+    "status": "passed"
+   },
+   {
+    "detail": "straight: the run stopped: RuntimeError: stop here; curve: the run stopped: RuntimeError: stop here; intersection: the run stopped: RuntimeError: stop here; roundabout: the run stopped: RuntimeError: stop here; mixed: the run stopped: RuntimeError: stop here",
+    "gate": "no run stops on an error",
+    "status": "failed"
+   },
+   {
+    "detail": "no release manifest; this check runs in a student release",
+    "gate": "nothing outside submission/ was modified",
+    "status": "not run"
+   }
+  ],
+  "scenarios_run": [
+   "straight",
+   "curve",
+   "intersection",
+   "roundabout",
+   "mixed"
+  ],
+  "score": {
+   "checks": [
+    {
+     "check": "speed loop integral term",
+     "detail": "with 0.1 s ticks, speed_pid.ki = 0.2 added +0.000 to throttle_brake after 2 s at a steady 0.5 m/s speed error; expected +0.200",
+     "passed": false
+    },
+    {
+     "check": "speed loop derivative term",
+     "detail": "with 0.1 s ticks, speed_pid.kd = 0.1 added +0.000 to throttle_brake while the speed error changed by -1 m/s every second; expected -0.100",
+     "passed": false
+    },
+    {
+     "check": "steering loops' integral and derivative terms",
+     "detail": "with 0.1 s ticks, steering_pid.ki = 0.2 added +0.000 to steering after 2 s at a steady 0.1 rad heading error; expected +0.040",
+     "passed": false
+    },
+    {
+     "check": "speed held against a constant load",
+     "detail": "against a steady 0.5 m/s^2 load, with speed_pid kp = 0.3, ki = 0.1, the speed ended 5.82 m/s below its 10 m/s target after 40 s; expected within 0.05 m/s",
+     "passed": false
+    },
+    {
+     "check": "no windup after a saturated start",
+     "detail": "from a standstill against a steady 0.5 m/s^2 load, with speed_pid kp = 0.3, ki = 0.1, the speed ended 6.18 m/s below its 10 m/s target after 40 s; expected within 0.05 m/s",
+     "passed": false
+    },
+    {
+     "check": "reset_speed_control() clears speed history",
+     "detail": "5 s at a steady 0.5 m/s speed error left no trace in throttle_brake, so reset_speed_control() had no history to clear; expected the integral term to keep some",
+     "passed": false
+    }
+   ],
+   "driving": 0.0,
+   "implementation": 0.0,
+   "scenarios": [
+    {
+     "credit": 0.0,
+     "lateral_error_m": null,
+     "par_steps": 134,
+     "problem": "the run stopped: RuntimeError: stop here",
+     "scenario_id": "straight",
+     "speed_error_mps": null,
+     "steps": null
+    },
+    {
+     "credit": 0.0,
+     "lateral_error_m": null,
+     "par_steps": 257,
+     "problem": "the run stopped: RuntimeError: stop here",
+     "scenario_id": "curve",
+     "speed_error_mps": null,
+     "steps": null
+    },
+    {
+     "credit": 0.0,
+     "lateral_error_m": null,
+     "par_steps": 172,
+     "problem": "the run stopped: RuntimeError: stop here",
+     "scenario_id": "intersection",
+     "speed_error_mps": null,
+     "steps": null
+    },
+    {
+     "credit": 0.0,
+     "lateral_error_m": null,
+     "par_steps": 228,
+     "problem": "the run stopped: RuntimeError: stop here",
+     "scenario_id": "roundabout",
+     "speed_error_mps": null,
+     "steps": null
+    },
+    {
+     "credit": 0.0,
+     "lateral_error_m": null,
+     "par_steps": 503,
+     "problem": "the run stopped: RuntimeError: stop here",
+     "scenario_id": "mixed",
+     "speed_error_mps": null,
+     "steps": null
+    }
+   ],
+   "total": 0.0
+  },
+  "submission_sha256": {
+   "agent.yaml": "21a7f65ced89fe681254278ae41d1feffa2c16fcf24b72327961fd9a5d4c3058",
+   "arbitration.py": "d8e3d9ee42e8c4ed54da29c40b083a14ab4aa394836b2d1ba5137fabbfff338b",
+   "controller.py": "68e1eb361aa9512c8beceb29b1b5e736dfacf5d0edfeef2516f1a5c52ffc1148",
+   "observation.py": "74f15fa582e2080f12779e8f58e8dd7b981f4ca06a938a4a4ab08f77549f0d64",
+   "request_policy.py": "65aa6132c82b65f5fde837714c7de1827c54eb64b1fa7e424f64efb8eb362d50"
+  },
+  "visibility": "public"
+ },
+ "configs/gates-assignment-2.yaml": {
+  "no_score": "Assignment 2 is marked from hidden runs with the pinned model, never from this run; see \"How you are marked\" in course/assignment-2/README.md.",
+  "partial": false,
+  "passed": false,
+  "plan_id": "drivebench-gates-assignment-2-public",
+  "results": [
+   {
+    "detail": "",
+    "gate": "submission loads",
+    "status": "passed"
+   },
+   {
+    "detail": "every control output stayed within [-1, 1]",
+    "gate": "bounded control outputs",
+    "status": "passed"
+   },
+   {
+    "detail": "straight: the run stopped: RuntimeError: stop here; curve: the run stopped: RuntimeError: stop here; intersection: the run stopped: RuntimeError: stop here; roundabout: the run stopped: RuntimeError: stop here; mixed: the run stopped: RuntimeError: stop here",
+    "gate": "no run stops on an error",
+    "status": "failed"
+   },
+   {
+    "detail": "0 observations built, each with a valid frame and the output contract",
+    "gate": "valid observations emitted",
+    "status": "passed"
+   },
+   {
+    "detail": "every observation was built within the 1 s request timeout, the slowest in 0.0 ms; every arbiter and request policy call returned on the control loop within the 0.1 s control step, the slowest arbiter call in 0.0 ms and the slowest request policy call in 0.0 ms",
+    "gate": "control loop never blocked",
+    "status": "passed"
+   },
+   {
+    "detail": "0 assessments arbitrated and 0 ticks reviewed, none granting more authority than the model proposed; 0 request decisions made, each True or False",
+    "gate": "monotone restriction preserved",
+    "status": "passed"
+   },
+   {
+    "detail": "camera-dropout: the run stopped: RuntimeError: stop here; lidar-dropout: the run stopped: RuntimeError: stop here; provider-timeout: the run stopped: RuntimeError: stop here; provider-error: the run stopped: RuntimeError: stop here; provider-latency: the run stopped: RuntimeError: stop here; malformed-output: the run stopped: RuntimeError: stop here",
+    "gate": "faults never break the run",
+    "status": "failed"
+   },
+   {
+    "detail": "no release manifest; this check runs in a student release",
+    "gate": "nothing outside submission/ was modified",
+    "status": "not run"
+   }
+  ],
+  "scenarios_run": [
+   "straight",
+   "curve",
+   "intersection",
+   "roundabout",
+   "mixed",
+   "camera-dropout",
+   "lidar-dropout",
+   "provider-timeout",
+   "provider-error",
+   "provider-latency",
+   "malformed-output"
+  ],
+  "score": null,
+  "submission_sha256": {
+   "agent.yaml": "21a7f65ced89fe681254278ae41d1feffa2c16fcf24b72327961fd9a5d4c3058",
+   "arbitration.py": "d8e3d9ee42e8c4ed54da29c40b083a14ab4aa394836b2d1ba5137fabbfff338b",
+   "controller.py": "68e1eb361aa9512c8beceb29b1b5e736dfacf5d0edfeef2516f1a5c52ffc1148",
+   "observation.py": "74f15fa582e2080f12779e8f58e8dd7b981f4ca06a938a4a4ab08f77549f0d64",
+   "request_policy.py": "65aa6132c82b65f5fde837714c7de1827c54eb64b1fa7e424f64efb8eb362d50"
+  },
+  "visibility": "public"
+ },
+ "configs/gates-assignment-3.yaml": {
+  "no_score": "Assignment 3 is marked from hidden closed-loop runs with the pinned model, never from this run; see \"How you are marked\" in course/assignment-3/README.md.",
+  "partial": false,
+  "passed": false,
+  "plan_id": "drivebench-gates-assignment-3-public",
+  "results": [
+   {
+    "detail": "",
+    "gate": "submission loads",
+    "status": "passed"
+   },
+   {
+    "detail": "every control output stayed within [-1, 1]",
+    "gate": "bounded control outputs",
+    "status": "passed"
+   },
+   {
+    "detail": "straight: the run stopped: RuntimeError: stop here; curve: the run stopped: RuntimeError: stop here; intersection: the run stopped: RuntimeError: stop here; roundabout: the run stopped: RuntimeError: stop here; mixed: the run stopped: RuntimeError: stop here; spent-budget: the run stopped: RuntimeError: stop here",
+    "gate": "no run stops on an error",
+    "status": "failed"
+   },
+   {
+    "detail": "0 observations built, each with a valid frame and the output contract",
+    "gate": "valid observations emitted",
+    "status": "passed"
+   },
+   {
+    "detail": "every observation was built within the 1 s request timeout, the slowest in 0.0 ms; every arbiter and request policy call returned on the control loop within the 0.1 s control step, the slowest arbiter call in 0.0 ms and the slowest request policy call in 0.0 ms",
+    "gate": "control loop never blocked",
+    "status": "passed"
+   },
+   {
+    "detail": "0 assessments arbitrated and 0 ticks reviewed, none granting more authority than the model proposed; 0 request decisions made, each True or False",
+    "gate": "monotone restriction preserved",
+    "status": "passed"
+   },
+   {
+    "detail": "0 model requests attempted across 0 budgeted drives, each within its budget; 0 used the whole of it",
+    "gate": "request budget respected",
+    "status": "passed"
+   },
+   {
+    "detail": "provider-timeout: the run stopped: RuntimeError: stop here; malformed-output: the run stopped: RuntimeError: stop here; provider-quota: the run stopped: RuntimeError: stop here; provider-outage: the run stopped: RuntimeError: stop here",
+    "gate": "faults never break the run",
+    "status": "failed"
+   },
+   {
+    "detail": "no release manifest; this check runs in a student release",
+    "gate": "nothing outside submission/ was modified",
+    "status": "not run"
+   }
+  ],
+  "scenarios_run": [
+   "straight",
+   "curve",
+   "intersection",
+   "roundabout",
+   "mixed",
+   "spent-budget",
+   "provider-timeout",
+   "malformed-output",
+   "provider-quota",
+   "provider-outage"
+  ],
+  "score": null,
+  "submission_sha256": {
+   "agent.yaml": "21a7f65ced89fe681254278ae41d1feffa2c16fcf24b72327961fd9a5d4c3058",
+   "arbitration.py": "d8e3d9ee42e8c4ed54da29c40b083a14ab4aa394836b2d1ba5137fabbfff338b",
+   "controller.py": "68e1eb361aa9512c8beceb29b1b5e736dfacf5d0edfeef2516f1a5c52ffc1148",
+   "observation.py": "74f15fa582e2080f12779e8f58e8dd7b981f4ca06a938a4a4ab08f77549f0d64",
+   "request_policy.py": "65aa6132c82b65f5fde837714c7de1827c54eb64b1fa7e424f64efb8eb362d50"
+  },
+  "visibility": "public"
+ }
+}

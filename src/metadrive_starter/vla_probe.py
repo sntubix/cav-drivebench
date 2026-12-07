@@ -666,7 +666,10 @@ def capture_probe_scenario(config: AppConfig, scenario: ProbeScenario) -> ProbeC
         scene = adapter_type(
             detection_radius_m=config.perception.detection_radius_m,
             corridor_margin_m=config.perception.corridor_margin_m,
-            future_path=PolylineFuturePath(route),
+            future_path=PolylineFuturePath(
+                route,
+                recovery_distance_m=config.planner.future_path_recovery_distance_m,
+            ),
         ).observe(env, timestamp_s=timestamp_s)
         return ProbeCapture(
             frame=frame,

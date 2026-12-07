@@ -9,6 +9,7 @@ from metadrive_starter.overlay import (
     ASSIGNMENT_1,
     ASSIGNMENT_2,
     ASSIGNMENT_3,
+    INSTRUCTOR_OWNED,
     Allowlist,
     Direction,
     OverlayError,
@@ -326,6 +327,7 @@ def test_assignment_2_adds_the_observation_and_floor_thresholds_to_assignment_1(
         *(
             f"command_validation.{field.name}"
             for field in fields(CommandValidationSettings)
+            if f"command_validation.{field.name}" not in INSTRUCTOR_OWNED
         ),
     }
 
@@ -400,3 +402,18 @@ def test_prompt_text_and_observation_channels_apply_from_an_overlay() -> None:
 def test_prompt_text_must_be_bounded_text(policy: object, message: str) -> None:
     with pytest.raises(OverlayError, match=message):
         apply_overlay(config_from_dict({}), {"vla": {"prompt_policy": policy}}, ASSIGNMENT_2)
+
+
+@pytest.mark.parametrize(
+    "key",
+    ["crawl_out_front_gap_m", "crawl_out_maximum_speed_mps"],
+)
+def test_a_team_cannot_switch_on_or_widen_the_floors_crawl_out(key: str) -> None:
+    with pytest.raises(OverlayError, match=rf"command_validation\.{key} is not permitted"):
+        apply_overlay(
+            config_from_dict({}),
+            {"command_validation": {key: 2.0}},
+            ASSIGNMENT_3,
+        )
+    with pytest.raises(ValueError, match="instructor-owned"):
+        Allowlist("widened", (PermittedKey(f"command_validation.{key}"),))

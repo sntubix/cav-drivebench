@@ -82,7 +82,10 @@ class ModelScene(LocalScene):
     ``objects`` is withheld, no traffic lights for ``traffic_controls``, and no
     lane availability or road-edge distances for ``lanes``. ``withheld`` names
     them, so a field withheld is never mistaken for one measured empty.
-    Arbitration never sees a ``ModelScene``: it judges against the whole scene.
+    The arbiter and the request policy receive one too when the instructor withholds
+    part of the scene from them (``vla.team_scene_fields``, as a version 2 race does);
+    otherwise they receive the whole measured scene. The safety floor always judges
+    against the whole scene.
     """
 
     withheld: frozenset[str] = frozenset()

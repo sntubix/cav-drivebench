@@ -143,8 +143,14 @@ def lane_change_waypoints(
     *,
     lane_offset: int,
     transition_distance_m: float,
+    crawl_out: bool = False,
 ) -> list[Point2D]:
-    """Build smooth local route from current lane into one adjacent lane."""
+    """Build smooth local route from current lane into one adjacent lane.
+
+    A crawl-out (ADR-0009) follows ``crawl_out_blend`` instead of a smoothstep and
+    samples its transition every ``CRAWL_OUT_SPACING_M``, so that the planner sees
+    the settle rather than one kink at its end.
+    """
     if spacing_m <= 0.0:
         raise ValueError("spacing_m must be positive")
     if lane_offset not in {-1, 1}:
@@ -154,7 +160,10 @@ def lane_change_waypoints(
 
     ego_position = (float(env.agent.position[0]), float(env.agent.position[1]))
     route: list[Point2D] = [ego_position]
-    distance_m = min(spacing_m, transition_distance_m)
+    transition_spacing_m = (
+        min(spacing_m, CRAWL_OUT_SPACING_M) if crawl_out else spacing_m
+    )
+    distance_m = min(transition_spacing_m, transition_distance_m)
     while distance_m <= transition_distance_m + 1e-9:
         current_lane, current_longitudinal = _route_position_ahead(env, distance_m)
         target_lane, target_longitudinal = _route_position_ahead(
@@ -165,16 +174,20 @@ def lane_change_waypoints(
         current = current_lane.position(current_longitudinal, 0.0)
         target = target_lane.position(target_longitudinal, 0.0)
         progress = min(1.0, distance_m / transition_distance_m)
-        blend = progress * progress * (3.0 - 2.0 * progress)
+        blend = (
+            crawl_out_blend(progress)
+            if crawl_out
+            else progress * progress * (3.0 - 2.0 * progress)
+        )
         route.append(
             (
                 float(current[0] + blend * (target[0] - current[0])),
                 float(current[1] + blend * (target[1] - current[1])),
             )
         )
-        distance_m += spacing_m
+        distance_m += transition_spacing_m
 
-    if distance_m - spacing_m < transition_distance_m - 1e-9:
+    if distance_m - transition_spacing_m < transition_distance_m - 1e-9:
         distance_m = transition_distance_m
         target_lane, target_longitudinal = _route_position_ahead(
             env,
@@ -203,6 +216,138 @@ def lane_change_waypoints(
     if len(route) < 2:
         raise RuntimeError("lane-change route did not provide enough waypoints")
     return route
+
+
+# A crawl-out rises as the first half of a smoothstep over 6/7 of its length, as
+# steeply as a 6 m lane change does over 7 m, so it clears the object it leaves as
+# that one did, then settles into the target lane at a constant curvature over the
+# last 4/7 instead of turning back at the end. That turn, about 1.7 m in radius for a
+# 3.5 m lane over 6 m, was tighter than the car could follow, and it overshot the
+# target lane's centre (ADR-0009, amended 25 November).
+CRAWL_OUT_RISE = 3.0 / 7.0
+CRAWL_OUT_SPACING_M = 0.5
+
+
+# The steepest the return path may start, against its lane: about 31 degrees.
+_RETURN_MAXIMUM_SLOPE = 0.6
+# The lateral acceleration the return path's outward travel is judged against: the
+# race's largest curve limit, which the car follows.
+RETURN_LATERAL_ACCELERATION_MPS2 = 6.0
+
+
+def return_outward_allowance_m(speed_mps: float, heading_rad: float) -> float:
+    """How far a car at ``speed_mps``, pointing ``heading_rad`` away from where it is
+    returning to, travels on outward before it can point back, turning at
+    RETURN_LATERAL_ACCELERATION_MPS2: v^2 (1 - cos heading) / a. A return path never
+    asks it to go further out than that."""
+    if not (math.isfinite(speed_mps) and math.isfinite(heading_rad)):
+        return 0.0
+    turn = min(abs(heading_rad), math.pi / 2.0)
+    return max(0.0, speed_mps) ** 2 * (1.0 - math.cos(turn)) / RETURN_LATERAL_ACCELERATION_MPS2
+
+
+def _return_lateral(lateral_0: float, tangent_m: float, progress: float) -> float:
+    return lateral_0 * (2.0 * progress**3 - 3.0 * progress**2 + 1.0) + tangent_m * (
+        progress**3 - 2.0 * progress**2 + progress
+    )
+
+
+def _bounded_tangent(lateral_0: float, tangent_m: float, allowance_m: float) -> float:
+    """The largest share of ``tangent_m`` whose path goes no further than
+    ``allowance_m`` beyond the car's offset away from the centre, nor further past the
+    centre than ``allowance_m`` less the car's offset: a car pointing back toward the
+    centre needs that much room to straighten, and straightens before the centre when
+    its offset is the larger."""
+    beyond_allowance_m = max(0.0, allowance_m - abs(lateral_0))
+
+    def excess(tangent: float) -> float:
+        samples = [_return_lateral(lateral_0, tangent, step / 50.0) for step in range(51)]
+        if lateral_0 >= 0.0:
+            outward = max(samples) - lateral_0
+            beyond = -min(samples)
+        else:
+            outward = lateral_0 - min(samples)
+            beyond = max(samples)
+        return max(outward - allowance_m, beyond - beyond_allowance_m)
+
+    if excess(tangent_m) <= 1e-9:
+        return tangent_m
+    low, high = 0.0, 1.0
+    for _ in range(30):
+        middle = (low + high) / 2.0
+        if excess(tangent_m * middle) <= 1e-9:
+            low = middle
+        else:
+            high = middle
+    return tangent_m * low
+
+
+def abort_return_waypoints(
+    env: Any,
+    spacing_m: float,
+    *,
+    transition_distance_m: float,
+    speed_mps: float = 0.0,
+) -> list[Point2D]:
+    """The route back to the lane the car is measured in, after an aborted lane change.
+
+    It starts where the car is and reaches the lane's centre over
+    ``transition_distance_m`` (a cubic Hermite blend of the car's offset and a start
+    slope), then follows the centre. The start slope is the car's own slope against the
+    lane, held to 0.6 and cut so that the path never goes further out, nor past the
+    centre, than a car at ``speed_mps`` pointing that way would travel before it can
+    point back (``return_outward_allowance_m``): at a crawl the path starts along the
+    lane. Raises ValueError when the route ends within the transition, as
+    ``lane_change_waypoints`` does.
+    """
+    if spacing_m <= 0.0:
+        raise ValueError("spacing_m must be positive")
+    if not math.isfinite(transition_distance_m) or transition_distance_m <= 0.0:
+        raise ValueError("transition_distance_m must be finite and positive")
+    ego = env.agent
+    position = (float(ego.position[0]), float(ego.position[1]))
+    lane, _ = _route_position_ahead(env, 0.0)
+    longitudinal_0, lateral_0 = (float(value) for value in lane.local_coordinates(ego.position))
+    heading = float(ego.heading_theta)
+    ahead = (position[0] + math.cos(heading), position[1] + math.sin(heading))
+    longitudinal_1, lateral_1 = (float(value) for value in lane.local_coordinates(ahead))
+    run_m = longitudinal_1 - longitudinal_0
+    slope = (lateral_1 - lateral_0) / run_m if run_m > 0.1 else 0.0
+    slope = max(-_RETURN_MAXIMUM_SLOPE, min(_RETURN_MAXIMUM_SLOPE, slope))
+    allowance_m = return_outward_allowance_m(speed_mps, math.atan(slope))
+    tangent_m = _bounded_tangent(lateral_0, slope * transition_distance_m, allowance_m)
+
+    route: list[Point2D] = [position]
+    distance_m = min(spacing_m, transition_distance_m)
+    while distance_m <= transition_distance_m + 1e-9:
+        progress = min(1.0, distance_m / transition_distance_m)
+        lateral = _return_lateral(lateral_0, tangent_m, progress)
+        current_lane, longitudinal = _route_position_ahead(env, distance_m)
+        point = current_lane.position(longitudinal, lateral)
+        route.append((float(point[0]), float(point[1])))
+        distance_m += spacing_m
+    while True:
+        try:
+            current_lane, longitudinal = _route_position_ahead(env, distance_m)
+        except ValueError:
+            break
+        point = current_lane.position(longitudinal, 0.0)
+        candidate = (float(point[0]), float(point[1]))
+        if math.dist(route[-1], candidate) > 1e-6:
+            route.append(candidate)
+        distance_m += spacing_m
+    return route
+
+
+def crawl_out_blend(progress: float) -> float:
+    """How far a crawl-out has moved towards the target lane, 0 to 1, at ``progress``."""
+    if progress <= CRAWL_OUT_RISE:
+        half = progress / (2.0 * CRAWL_OUT_RISE)
+        return half * half * (3.0 - 2.0 * half)
+    # The smoothstep's slope at its midpoint, carried on and brought to zero at the end.
+    slope = 1.5 / (2.0 * CRAWL_OUT_RISE)
+    settled = progress - CRAWL_OUT_RISE
+    return 0.5 + slope * settled - slope * slope * settled * settled / 2.0
 
 
 def lane_topology(
@@ -858,6 +1003,34 @@ def to_metadrive_config(
         "replay_episode": None,
         "only_reset_when_replay": False,
     }
+    if settings.vehicle_model is not None:
+        vehicle_config["vehicle_model"] = settings.vehicle_model
+    if settings.spawn_lane is not None:
+        from metadrive.component.pgblock.first_block import FirstPGBlock
+        from metadrive.constants import DEFAULT_AGENT
+
+        # MetaDrive draws the start lane unless told not to, and reads the ego's
+        # spawn lane from its agent config, which overrides vehicle_config.
+        config["random_spawn_lane_index"] = False
+        config["agent_configs"] = {
+            DEFAULT_AGENT: {
+                "use_special_color": True,
+                "spawn_lane_index": (
+                    FirstPGBlock.NODE_1,
+                    FirstPGBlock.NODE_2,
+                    settings.spawn_lane,
+                ),
+            }
+        }
+    if settings.pinned_map is not None:
+        if settings.map != settings.pinned_map.block_string:
+            raise ValueError(
+                f"simulator.map {settings.map!r} must be {settings.pinned_map.block_string!r}, "
+                "the pinned map's block letters"
+            )
+        # MetaDrive reads a map_config only while `map` keeps its default, 3.
+        config["map"] = 3
+        config["map_config"] = settings.pinned_map.metadrive_map_config()
     if camera.enabled:
         from metadrive.component.sensors.rgb_camera import RGBCamera
 

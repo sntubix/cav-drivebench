@@ -43,7 +43,9 @@ from metadrive_starter.vla import (
     decide_request,
     model_failure_category,
     review_command,
+    withhold_scene,
 )
+from metadrive_starter.vla.observation import SCENE_FIELDS
 
 
 @dataclass(frozen=True)
@@ -80,6 +82,7 @@ class VLACommandRuntime:
         fault_provider: FaultInjectingModelProvider | None = None,
         arbiter: AssessmentArbiter | None = None,
         request_policy: RequestPolicy | None = None,
+        team_withheld: frozenset[str] = frozenset(),
     ) -> None:
         if not isinstance(scheduler, VLAInferenceScheduler):
             raise TypeError("scheduler must be a VLAInferenceScheduler")
@@ -114,6 +117,11 @@ class VLACommandRuntime:
         self.fault_provider = fault_provider
         self.arbiter = arbiter
         self.request_policy = request_policy
+        # The measured-scene fields the arbiter and the request policy never receive
+        # (vla.team_scene_fields); the floor still validates against the whole scene.
+        if not isinstance(team_withheld, frozenset) or not team_withheld <= set(SCENE_FIELDS):
+            raise ValueError(f"team_withheld must be a frozenset of {', '.join(SCENE_FIELDS)}")
+        self.team_withheld = team_withheld
         self._active_validation: CommandValidationDecision | None = None
         # The arbitrated assessment behind the active validation.
         self._active_assessment: VLAAssessment | None = None
@@ -168,6 +176,9 @@ class VLACommandRuntime:
     ) -> VLAControlUpdate:
         if not isinstance(scene, LocalScene):
             raise TypeError("scene must be a LocalScene")
+        # What team code receives: the whole scene unless the instructor withholds
+        # part of it. The floor and the scheduler below keep ``scene``.
+        team_scene = withhold_scene(scene, self.team_withheld)
 
         self._expire_active_validation(now_s)
         completion = self.scheduler.poll()
@@ -185,7 +196,7 @@ class VLACommandRuntime:
                 self.arbiter,
                 ArbitrationRequest(
                     assessment=completion.result.assessment,
-                    scene=scene,
+                    scene=team_scene,
                     now_s=now_s,
                     issued_at_s=proposal.issued_at_s,
                     cruise_speed_mps=cruise_speed_mps,
@@ -225,7 +236,7 @@ class VLACommandRuntime:
                 issued_at_s=(
                     None if active is None else active.effective_command.issued_at_s
                 ),
-                scene=scene,
+                scene=team_scene,
                 now_s=now_s,
                 cruise_speed_mps=cruise_speed_mps,
                 failure=failure,
@@ -240,7 +251,7 @@ class VLACommandRuntime:
             self.request_policy,
             RequestTick(
                 now_s=now_s,
-                scene=scene,
+                scene=team_scene,
                 ego_speed_mps=ego_speed_mps,
                 cruise_speed_mps=cruise_speed_mps,
                 active=self._active_assessment,

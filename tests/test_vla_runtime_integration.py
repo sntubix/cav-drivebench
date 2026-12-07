@@ -16,6 +16,7 @@ from metadrive_starter.config import (
 )
 from metadrive_starter.events import read_event_log
 from metadrive_starter.faults import FaultSpec
+from metadrive_starter.race import RACE_CRAWL_OUT_FRONT_GAP_M
 from metadrive_starter.replay import replay_event_log
 from metadrive_starter.simulation import run_simulation
 from metadrive_starter.vla import (
@@ -292,20 +293,32 @@ def test_headless_runtime_executes_validated_command_and_replays_log(
     assert pace_calls["wait"][-1] == summary.simulation_time_s  # type: ignore[index]
 
 
-def _truck_ahead_run(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, *, gap_m: float):
+def _truck_ahead_run(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    *,
+    gap_m: float,
+    kind: str = "truck",
+    crawl_out_front_gap_m: float | None = None,
+):
     """A car at rest ``gap_m`` behind a stopped truck, asked for one lane change."""
     config = load_config(PROJECT_ROOT / "configs" / "lane-change-fixture.yaml")
+    config.command_validation = replace(
+        config.command_validation,
+        crawl_out_front_gap_m=crawl_out_front_gap_m,
+    )
     config.simulator.headless = True
     config.simulator.map = "SS"
     config.simulator.horizon = 120
     config.simulator.spawn_longitude_m = None
     config.vla = replace(config.vla, maximum_requests_per_run=None)
-    truck_length_m, ego_length_m = 5.74, 4.515
+    length_m = {"truck": 5.74, "car": 4.515}[kind]
+    ego_length_m = 4.515
     config.scenario.stopped_vehicles = (
         StoppedVehicleSettings(
             vehicle_id="truck",
-            distance_m=gap_m + (truck_length_m + ego_length_m) / 2.0,
-            kind="truck",
+            distance_m=gap_m + (length_m + ego_length_m) / 2.0,
+            kind=kind,
         ),
     )
     config.event_log = EventLogSettings(
@@ -355,6 +368,36 @@ def test_lane_change_from_outside_the_gap_passes_the_truck_it_would_have_stopped
     assert summary.lane_changes_completed == 1
     assert summary.lane_changes_aborted == 0
     assert summary.crashed is False
+    assert replay_event_log(config.event_log.path).successful is True
+
+
+@pytest.mark.parametrize("kind", ["truck", "car"])
+@pytest.mark.instructor
+def test_car_held_behind_a_stopped_vehicle_crawls_out_on_the_short_transition(
+    kind: str,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    # Where the race's stuck drives stood, 3 m back under emergency braking.
+    config, summary = _truck_ahead_run(
+        tmp_path,
+        monkeypatch,
+        gap_m=3.0,
+        kind=kind,
+        crawl_out_front_gap_m=RACE_CRAWL_OUT_FRONT_GAP_M,
+    )
+    starts = [
+        record.payload
+        for record in read_event_log(config.event_log.path)
+        if record.event_type == "lane_change_transition"
+        and record.payload["decision"]["phase"] == "started"
+    ]
+
+    assert summary.lane_changes_started == 1
+    assert summary.lane_changes_completed == 1
+    assert summary.lane_changes_aborted == 0
+    assert summary.crashed is False
+    assert starts[0]["context"]["transition_m"] == config.planner.crawl_out_transition_m
     assert replay_event_log(config.event_log.path).successful is True
 
 

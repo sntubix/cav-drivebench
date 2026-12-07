@@ -290,7 +290,16 @@ def replay_event_log(path: Path | str) -> ReplaySummary:
                             clearance_reason = actual_clearance.reason
 
                     expected_clearance = context.get("clearance")
-                    if to_json_value(actual_clearance) != expected_clearance:
+                    actual_clearance_value = to_json_value(actual_clearance)
+                    if (
+                        isinstance(expected_clearance, Mapping)
+                        and isinstance(actual_clearance_value, dict)
+                        and "crawl_out" not in expected_clearance
+                        and actual_clearance_value.get("crawl_out") is False
+                    ):
+                        # Recorded before crawl-out existed, when it was always False.
+                        del actual_clearance_value["crawl_out"]
+                    if actual_clearance_value != expected_clearance:
                         raise EventLogError(
                             "replayed lane-change clearance decision differs"
                         )

@@ -35,10 +35,21 @@ class FuturePathProjector(Protocol):
 
 @dataclass
 class PolylineFuturePath:
-    """Project objects onto a sampled route while tracking forward progress."""
+    """Project objects onto a sampled route while tracking forward progress.
+
+    Progress moves only when ``project`` is called, which callers do only while an
+    object is in range, so the ego may be far past the search window by the next call.
+    With ``recovery_distance_m`` set, when the nearest point in the window is farther
+    than that from the ego, the whole route ahead is searched instead; the window stays
+    the first search so that a route which later runs close beside the ego never pulls
+    progress ahead. Unset, the default, the window is the only search: an ego it has
+    lost stays lost. Configurations set it with planner.future_path_recovery_distance_m,
+    which only the race does.
+    """
 
     route: Sequence[Point2D]
     search_window_segments: int = 20
+    recovery_distance_m: float | None = None
     _progress_segment: int = field(init=False, default=0)
     _progress_t: float = field(init=False, default=0.0)
     _points: tuple[Point2D, ...] = field(init=False)
@@ -47,6 +58,10 @@ class PolylineFuturePath:
     def __post_init__(self) -> None:
         if self.search_window_segments <= 0:
             raise ValueError("search_window_segments must be positive")
+        if self.recovery_distance_m is not None and (
+            not math.isfinite(self.recovery_distance_m) or self.recovery_distance_m <= 0.0
+        ):
+            raise ValueError("recovery_distance_m must be finite and positive, or None")
         self.reset(self.route)
 
     def reset(self, route: Sequence[Point2D]) -> None:
@@ -126,7 +141,28 @@ class PolylineFuturePath:
         return best
 
     def _locate_ego(self, ego_position: Point2D) -> tuple[int, float]:
-        search_end = min(len(self._segments), self._progress_segment + self.search_window_segments)
+        window_end = min(len(self._segments), self._progress_segment + self.search_window_segments)
+        distance_squared, segment, t = self._nearest_ahead(ego_position, window_end)
+        if (
+            self.recovery_distance_m is not None
+            and distance_squared > self.recovery_distance_m**2
+            and window_end < len(self._segments)
+        ):
+            _, segment, t = self._nearest_ahead(ego_position, len(self._segments))
+
+        if t >= 1.0 - 1e-9 and segment + 1 < len(self._segments):
+            segment += 1
+            t = 0.0
+        self._progress_segment = segment
+        self._progress_t = t
+        return segment, t
+
+    def _nearest_ahead(
+        self,
+        ego_position: Point2D,
+        search_end: int,
+    ) -> tuple[float, int, float]:
+        """Return the squared distance, segment and parameter of the nearest point ahead."""
         candidates: list[tuple[float, int, float]] = []
         for index in range(self._progress_segment, search_end):
             start, _, length, tangent = self._segments[index]
@@ -141,14 +177,7 @@ class PolylineFuturePath:
                 ego_position[1] - projected[1]
             ) ** 2
             candidates.append((distance_squared, index, t))
-
-        _, segment, t = min(candidates)
-        if t >= 1.0 - 1e-9 and segment + 1 < len(self._segments):
-            segment += 1
-            t = 0.0
-        self._progress_segment = segment
-        self._progress_t = t
-        return segment, t
+        return min(candidates)
 
 
 def _projection_parameter(

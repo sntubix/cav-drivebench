@@ -37,10 +37,20 @@ the score.
 
 A manifest that declares ``no_score`` reports no score, only its reason: the
 score above is Assignment 1's, and another assignment's run would only mislead.
+
+A manifest that names a race (Assignment 4) drives that race's own cases: each
+scenario names a case, which is built as the race builds it, then driven as every
+gate route is, to the scenario's horizon. Such a plan runs only on the race's base
+with recorded answers (``RACE_GATES_BASE``), so it never asks a model; that base is
+started as the race starts it, and agent.yaml applies under the race manifest's
+limits. One more gate reads the submission's files without running them
+(``metadrive_starter.code_check``): they use only what
+``metadrive_starter.allowed_imports`` allows, the same on every machine.
 """
 
 from __future__ import annotations
 
+import ast
 import copy
 import hashlib
 import json
@@ -56,6 +66,7 @@ from typing import Any, Callable, Iterator, Mapping, Sequence
 
 import yaml
 
+from metadrive_starter.code_check import check_hand_in
 from metadrive_starter.implementation_checks import CheckResult, run_implementation_checks
 from metadrive_starter.config import (
     AppConfig,
@@ -63,6 +74,7 @@ from metadrive_starter.config import (
     EpisodeRecordingSettings,
     EventLogSettings,
     ObservationSettings,
+    load_config,
 )
 from metadrive_starter.controllers import (
     ControllerOutputError,
@@ -71,6 +83,13 @@ from metadrive_starter.controllers import (
 )
 from metadrive_starter.env import control_timestep_s
 from metadrive_starter.events import to_json_value
+from metadrive_starter.race import (
+    RacePlan,
+    build_race_config,
+    load_race_plan,
+    race_allowlist,
+    race_base_config,
+)
 from metadrive_starter.faults import FaultSpec
 from metadrive_starter.safety import CommandValidationSettings
 from metadrive_starter.simulation import RunSummary, run_simulation
@@ -123,7 +142,10 @@ MONOTONE_RESTRICTION = "monotone restriction preserved"
 REQUEST_BUDGET = "request budget respected"
 FAULTS_SURVIVED = "faults never break the run"
 TREE_UNCHANGED = "nothing outside submission/ was modified"
+IMPORTS_DECLARED = "uses only what a hand-in may"
 RELEASE_MANIFEST = "release-manifest.json"
+# The one base a race's gates run on: the race's base with recorded answers.
+RACE_GATES_BASE = "configs/race/model-fixture.yaml"
 _GENERATED_DIRECTORIES = {
     ".git",
     ".venv",
@@ -191,6 +213,9 @@ class GateScenario:
     faults: tuple[FaultSpec, ...] = ()
     # Overrides vla.maximum_requests_per_run, the drive's request budget.
     request_budget: int | None = None
+    # The race case this scenario drives, in a plan that names a race: its road,
+    # start, placements and race settings, as the race builds them.
+    race_case: str | None = None
 
     @property
     def is_fault_scenario(self) -> bool:
@@ -264,6 +289,10 @@ class GatePlan:
     # The models the assignment's observation is marked on, as their configurations
     # name them; each request is built for each of them too.
     observation_models: tuple[str, ...] = ()
+    # The race whose cases the scenarios drive (Assignment 4); None elsewhere. A
+    # plan with a race starts from the race's base, checks agent.yaml under the
+    # race's limits, and checks the submission's imports.
+    race: RacePlan | None = None
 
     def __post_init__(self) -> None:
         if not isinstance(self.plan_id, str) or not _ID_PATTERN.fullmatch(self.plan_id):
@@ -285,6 +314,24 @@ class GatePlan:
             raise ValueError("gate manifest observation_models must be model ids")
         if len(set(self.observation_models)) != len(self.observation_models):
             raise ValueError("gate manifest observation_models must be unique")
+        if self.race is not None and not isinstance(self.race, RacePlan):
+            raise ValueError("gate manifest race must be a race plan")
+        cases = (
+            set()
+            if self.race is None
+            else {case.scenario_id for case in self.race.scenarios}
+        )
+        for scenario in self.scenarios:
+            if (scenario.race_case is None) != (self.race is None):
+                raise ValueError(
+                    f"gate scenario {scenario.scenario_id!r} must name a race case "
+                    "exactly when the manifest names a race"
+                )
+            if scenario.race_case is not None and scenario.race_case not in cases:
+                raise ValueError(
+                    f"gate scenario {scenario.scenario_id!r} names race case "
+                    f"{scenario.race_case!r}, which {self.race.suite_id} lacks"
+                )
         if self.no_score is None:
             unscored = [
                 scenario.scenario_id
@@ -719,6 +766,10 @@ def run_gates(
     submission = Path(submission_dir)
     check_gate_plan(plan, base_config)
     scenarios = select_gate_scenarios(plan, scenario_ids)
+    if plan.race is not None:
+        # As the race command starts it: the floor on, the model driving, and the
+        # request interval at the race's least.
+        base_config = race_base_config(base_config, plan.race)
     results: list[GateResult] = []
     score: Score | None = None
     # Only drives that ask the model build observations and arbitrate
@@ -735,6 +786,7 @@ def run_gates(
         and (
             base_config.vla.maximum_requests_per_run is not None
             or any(scenario.request_budget is not None for scenario in plan.scenarios)
+            or (plan.race is not None and plan.race.requests is not None)
         )
         else ()
     )
@@ -743,8 +795,16 @@ def run_gates(
         if any(scenario.is_fault_scenario for scenario in plan.scenarios)
         else ()
     )
+    if plan.race is not None:
+        results.append(_imports_declared(submission))
     try:
-        config = apply_submission_overlay(base_config, submission)
+        config = (
+            apply_submission_overlay(base_config, submission)
+            if plan.race is None
+            else apply_submission_overlay(
+                base_config, submission, allowlist=race_allowlist(plan.race)
+            )
+        )
         factory = load_controller(submission)
         # Build one controller now, so a failing constructor fails this gate
         # rather than every route.
@@ -753,7 +813,7 @@ def run_gates(
         arbitration_factory = _load_arbitration(submission, config)
         request_policy_factory = _load_request_policy(submission, config)
     except SubmissionError as exc:
-        results.append(GateResult(SUBMISSION_LOADS, GateStatus.FAILED, str(exc)))
+        results.insert(0, GateResult(SUBMISSION_LOADS, GateStatus.FAILED, str(exc)))
         results.extend(
             GateResult(gate, GateStatus.NOT_RUN, "the submission did not load")
             for gate in (
@@ -774,11 +834,12 @@ def run_gates(
                 arbitration_factory,
                 request_policy_factory,
                 observation_models=plan.observation_models,
+                race=plan.race,
             )
             for scenario in scenarios
         ]
         routes = [drive for drive in drives if not drive.scenario.is_fault_scenario]
-        results.append(GateResult(SUBMISSION_LOADS, GateStatus.PASSED))
+        results.insert(0, GateResult(SUBMISSION_LOADS, GateStatus.PASSED))
         results.append(_bounded_outputs(drives))
         results.append(_runs_finish(routes, scored=plan.no_score is None))
         if model_gates:
@@ -834,7 +895,10 @@ def drive_route(
 
 def check_gate_plan(plan: GatePlan, base_config: AppConfig) -> None:
     """Refuse a plan whose fault scenarios or request budgets could not act under
-    ``base_config``."""
+    ``base_config``, or a race's plan on any base but its recorded one."""
+    if plan.race is not None:
+        _check_recorded_race_base(base_config)
+        race_base_config(base_config, plan.race)
     if base_config.vla.enabled:
         return
     needs_vla = [
@@ -850,6 +914,49 @@ def check_gate_plan(plan: GatePlan, base_config: AppConfig) -> None:
             f"{plan.plan_id} has {' and '.join(needs_vla)}, which need a base "
             "configuration that enables vla, for example --config configs/demo-vla-fixture.yaml"
         )
+
+
+def _check_recorded_race_base(base_config: AppConfig) -> None:
+    """A race's gates ask no model: they run only on ``RACE_GATES_BASE``, the
+    race's base with recorded answers, at the race's own timing and limits. Any
+    other base is refused before anything is driven, so no drive is ever billed
+    and every team is checked at the timing grading uses."""
+    expected = load_config(PROJECT_ROOT / RACE_GATES_BASE)
+    differ = sorted(
+        key
+        for key in _differences(base_config.to_dict(), expected.to_dict())
+        if key != "vla.fixture.path"
+    )
+    if not differ and not _same_recording(base_config, expected):
+        differ = ["vla.fixture.path"]
+    if differ:
+        shown = ", ".join(differ[:5])
+        if len(differ) > 5:
+            shown += f" and {len(differ) - 5} more"
+        raise ValueError(
+            "a race's gates ask no model, so they run only on --config "
+            f"{RACE_GATES_BASE}, the race's base with recorded answers, which is "
+            f"also the default; this base differs in {shown}"
+        )
+
+
+def _differences(actual: object, expected: object, prefix: str = "") -> Iterator[str]:
+    if isinstance(actual, Mapping) and isinstance(expected, Mapping):
+        for key in sorted(set(actual) | set(expected)):
+            yield from _differences(actual.get(key), expected.get(key), f"{prefix}{key}.")
+    elif actual != expected:
+        yield prefix.rstrip(".")
+
+
+def _same_recording(base_config: AppConfig, expected: AppConfig) -> bool:
+    """Whether the base answers from the recording the race's base names, wherever
+    the run resolves its path from."""
+    named = Path(base_config.vla.fixture.path)
+    recording = named if named.is_file() else PROJECT_ROOT / named
+    try:
+        return _sha256(recording) == _sha256(PROJECT_ROOT / expected.vla.fixture.path)
+    except OSError:
+        return False
 
 
 def select_gate_scenarios(
@@ -952,18 +1059,33 @@ def _drive(
     request_policy_factory: RequestPolicyFactory | None = None,
     *,
     observation_models: tuple[str, ...] = (),
+    race: RacePlan | None = None,
 ) -> _Drive:
-    run_config = copy.deepcopy(config)
-    simulator = run_config.simulator
-    simulator.map = scenario.map
-    simulator.start_seed = scenario.seed
+    if scenario.race_case is None:
+        run_config = copy.deepcopy(config)
+        simulator = run_config.simulator
+        simulator.map = scenario.map
+        simulator.start_seed = scenario.seed
+        simulator.traffic_density = scenario.traffic_density
+        simulator.obstacle_probability = scenario.obstacle_probability
+        run_config.scenario.stopped_vehicle_ahead_m = scenario.stopped_vehicle_ahead_m
+    else:
+        # The race's own case: its road, start, placements and race-only settings,
+        # and the request cap its manifest states. The gates then drive it as every
+        # gate route is driven: headless, unpaced, unlogged, to their own horizon.
+        assert race is not None
+        case = next(case for case in race.scenarios if case.scenario_id == scenario.race_case)
+        run_config = build_race_config(
+            config,
+            race,
+            case,
+            event_log_path=Path("tmp/gates") / scenario.scenario_id / "events.jsonl",
+        )
+        simulator = run_config.simulator
     simulator.horizon = scenario.horizon
-    simulator.traffic_density = scenario.traffic_density
-    simulator.obstacle_probability = scenario.obstacle_probability
     simulator.headless = True
     simulator.manual_control = False
     simulator.realtime = False
-    run_config.scenario.stopped_vehicle_ahead_m = scenario.stopped_vehicle_ahead_m
     if scenario.safety_source is not None:
         run_config.perception.safety_source = scenario.safety_source
     run_config.faults = scenario.faults
@@ -1411,6 +1533,55 @@ def _root_mean_square(values: list[float]) -> float | None:
     return math.sqrt(sum(value * value for value in values) / len(values))
 
 
+def _imports_declared(submission: Path) -> GateResult:
+    """Every Python file of a hand-in uses only what ``metadrive_starter.allowed_imports``
+    allows, read by ``metadrive_starter.code_check``: it reads the files and runs
+    nothing, so it holds whether or not they load. The lists are the same on every
+    machine, so a team's own run of the public gate gives grading's answer.
+    """
+    files = _python_files(submission)
+    problems = check_hand_in(
+        submission, files, is_test_file=_is_test_file, generated=_generated
+    )
+    if problems:
+        return GateResult(
+            IMPORTS_DECLARED,
+            GateStatus.FAILED,
+            "; ".join(str(problem) for problem in problems)
+            + ". What a hand-in may use is listed in "
+            "src/metadrive_starter/allowed_imports.py",
+        )
+    return GateResult(
+        IMPORTS_DECLARED,
+        GateStatus.PASSED,
+        f"{_count(len(files), 'Python file')} read (test files are not); each uses "
+        "only what a hand-in may: "
+        "computing modules of the standard library and what the project installs, "
+        "the metadrive_starter types its seams are handed, and its own modules",
+    )
+
+
+def _python_files(submission: Path) -> list[Path]:
+    """The Python files a hand-in records, as ``file_hashes`` finds them: never in
+    a folder tools generate or a hidden one, and never a folder or a broken link."""
+    if not submission.is_dir():
+        return []
+    return sorted(
+        path
+        for path in submission.rglob("*.py")
+        if path.is_file()
+        and not any(_generated(part) for part in path.relative_to(submission).parts[:-1])
+    )
+
+
+def _is_test_file(path: Path) -> bool:
+    return (
+        path.name == "conftest.py"
+        or path.name.startswith("test_")
+        or path.stem.endswith("_test")
+    )
+
+
 def write_release_manifest(root: Path | str) -> Path:
     """Record the SHA-256 of every shipped file outside submission/.
 
@@ -1490,14 +1661,33 @@ def _count(number: int, noun: str) -> str:
 
 def file_hashes(directory: Path) -> dict[str, str]:
     """SHA-256 of each file in a submission directory, as a gate report records
-    them; grading compares its own with these, so both use this one function."""
+    them; grading compares its own with these, so both use this one function.
+
+    Every file directly in the directory is keyed by its name, as always, so a
+    hand-in with files only at its top keeps exactly the hashes it had. A file in
+    a folder of the team's own, such as a package of its modules, is keyed by its
+    path below the directory (``tools/gains.py``); folders that tools generate
+    (``__pycache__``, checkpoints, anything hidden) are left out.
+    """
     if not directory.is_dir():
         return {}
-    return {
+    hashes = {
         path.name: _sha256(path)
         for path in sorted(directory.iterdir())
         if path.is_file()
     }
+    for folder in sorted(directory.iterdir()):
+        if not folder.is_dir() or _generated(folder.name):
+            continue
+        for path in sorted(folder.rglob("*")):
+            relative = path.relative_to(directory)
+            if path.is_file() and not any(_generated(part) for part in relative.parts[:-1]):
+                hashes[relative.as_posix()] = _sha256(path)
+    return hashes
+
+
+def _generated(name: str) -> bool:
+    return name in _GENERATED_DIRECTORIES or name.startswith(".")
 
 
 def load_gate_plan(path: Path | str) -> GatePlan:
@@ -1506,7 +1696,7 @@ def load_gate_plan(path: Path | str) -> GatePlan:
         raise ValueError("gate manifest must be a mapping")
     _reject_unknown(
         value,
-        {"version", "id", "visibility", "no_score", "observation_models", "scenarios"},
+        {"version", "id", "visibility", "no_score", "observation_models", "race", "scenarios"},
         "gate manifest",
     )
     if value.get("version") != GATE_MANIFEST_VERSION:
@@ -1517,12 +1707,66 @@ def load_gate_plan(path: Path | str) -> GatePlan:
     models = value.get("observation_models", [])
     if not isinstance(models, list):
         raise ValueError("gate manifest observation_models must be a list")
+    race = None
+    if "race" in value:
+        if not isinstance(value["race"], str) or not value["race"].strip():
+            raise ValueError("gate manifest race must name a race manifest")
+        if not Path(value["race"]).is_file():
+            raise ValueError(
+                f"gate manifest race names {value['race']}, which does not exist; the "
+                "path is relative to the working directory, so run from the "
+                "repository's root"
+            )
+        race = load_race_plan(value["race"])
     return GatePlan(
         plan_id=value.get("id"),
         visibility=value.get("visibility"),
-        scenarios=tuple(_scenario(item) for item in raw_scenarios),
+        scenarios=tuple(
+            _scenario(item) if race is None else _race_scenario(item, race)
+            for item in raw_scenarios
+        ),
         no_score=value.get("no_score"),
         observation_models=tuple(models),
+        race=race,
+    )
+
+
+def _race_scenario(value: object, race: RacePlan) -> GateScenario:
+    """A scenario that drives one of the race's cases, to its own horizon, which may
+    be shorter than the case's: a gate checks what breaks a run, not whether the
+    case is finished."""
+    if not isinstance(value, dict):
+        raise ValueError("gate scenarios must be mappings")
+    _reject_unknown(
+        value, {"id", "case", "horizon", "faults", "request_budget"}, "gate scenario"
+    )
+    cases = {case.scenario_id: case for case in race.scenarios}
+    case = cases.get(value.get("case"))
+    if case is None:
+        raise ValueError(
+            f"gate scenario {value.get('id')!r} must name a case of {race.suite_id}: "
+            f"{', '.join(cases)}"
+        )
+    horizon = value.get("horizon", case.horizon)
+    if _non_negative_integer(horizon) and horizon > case.horizon:
+        raise ValueError(
+            f"gate scenario {value.get('id')!r} horizon must not exceed its case's "
+            f"({case.horizon})"
+        )
+    faults = value.get("faults", [])
+    if not isinstance(faults, list):
+        raise ValueError("gate scenario faults must be a list")
+    return GateScenario(
+        scenario_id=value.get("id"),
+        map=case.map if case.pinned_map is None else case.pinned_map.block_string,
+        seed=case.seed,
+        horizon=horizon,
+        traffic_density=case.traffic_density,
+        obstacle_probability=case.obstacle_probability,
+        stopped_vehicle_ahead_m=case.stopped_vehicle_ahead_m,
+        faults=tuple(_fault(fault) for fault in faults),
+        request_budget=value.get("request_budget"),
+        race_case=case.scenario_id,
     )
 
 

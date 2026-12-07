@@ -29,6 +29,9 @@ class CommandValidationSettings:
     lane_change_front_gap_m: float = 12.0
     lane_change_rear_gap_m: float = 10.0
     lane_change_minimum_ttc_s: float = 3.0
+    # Crawl-out (ADR-0009, amended 25 November): instructor-owned, off unless set.
+    crawl_out_front_gap_m: float | None = None
+    crawl_out_maximum_speed_mps: float = 0.5
 
     def __post_init__(self) -> None:
         if not 0.0 <= self.minimum_confidence <= 1.0:
@@ -42,12 +45,21 @@ class CommandValidationSettings:
             "lane_change_front_gap_m": self.lane_change_front_gap_m,
             "lane_change_rear_gap_m": self.lane_change_rear_gap_m,
             "lane_change_minimum_ttc_s": self.lane_change_minimum_ttc_s,
+            "crawl_out_maximum_speed_mps": self.crawl_out_maximum_speed_mps,
         }
         for name, value in positive.items():
             if not math.isfinite(value) or value <= 0.0:
                 raise ValueError(f"{name} must be finite and positive")
         if self.maximum_clock_skew_s < 0.0:
             raise ValueError("maximum_clock_skew_s must not be negative")
+        if self.crawl_out_front_gap_m is not None and not (
+            math.isfinite(self.crawl_out_front_gap_m)
+            and 0.0 < self.crawl_out_front_gap_m <= self.lane_change_front_gap_m
+        ):
+            raise ValueError(
+                "crawl_out_front_gap_m must be finite, positive, and at most "
+                "lane_change_front_gap_m"
+            )
 
 
 @dataclass(frozen=True)
@@ -74,6 +86,9 @@ class LaneChangeClearanceDecision:
     minimum_gap_m: float | None = None
     ttc_s: float | None = None
     minimum_ttc_s: float | None = None
+    # True when the lane change is clear only on the short crawl-out transition, so
+    # the planner must start it on ``planner.crawl_out_transition_m``.
+    crawl_out: bool = False
 
 
 class VLACommandValidator:
@@ -222,25 +237,85 @@ class VLACommandValidator:
                     f"{side} lane is unavailable or unknown",
                 )
 
+        crawl_out = False
         for tracked in sorted(scene.objects, key=lambda item: item.object_id):
             if tracked.lane_relation is not relation and not (
                 include_planned_path and _on_planned_path(scene, tracked, relation)
             ):
                 continue
-            clearance = self._adjacent_object_clearance(scene, tracked, relation)
+            # Only the object the car is standing behind on its own path is judged by
+            # the crawl-out gap; anything in the lane beside never is.
+            passing = self._crawl_out_passes(scene, tracked, relation)
+            clearance = self._adjacent_object_clearance(
+                scene,
+                tracked,
+                relation,
+                front_gap_m=self.settings.crawl_out_front_gap_m if passing else None,
+            )
             if not clearance.clear:
                 return clearance
+            if passing and clearance.gap_m is not None:
+                crawl_out = crawl_out or (
+                    clearance.gap_m < self.settings.lane_change_front_gap_m
+                )
+        if crawl_out:
+            return LaneChangeClearanceDecision(
+                True,
+                relation,
+                "target lane clear; crawl out past the stationary object ahead",
+                crawl_out=True,
+            )
         return LaneChangeClearanceDecision(
             True,
             relation,
             "target lane clearance requirements satisfied",
         )
 
+    def _crawl_out_passes(
+        self,
+        scene: LocalScene,
+        tracked: TrackedObject,
+        relation: LaneRelation,
+    ) -> bool:
+        """Whether ``tracked`` is the stationary object a crawl-out leaves from behind.
+
+        The car must be at rest, the object stationary, wholly ahead on the car's own
+        path, and not reaching towards the lane being entered beyond what the short
+        transition was measured against. Its position on the path decides, not its
+        lane index, because a vehicle stopped just past a block boundary has no lane
+        relation; a vehicle in the lane beside never qualifies.
+        """
+        if self.settings.crawl_out_front_gap_m is None:
+            return False
+        if relation not in {LaneRelation.LEFT, LaneRelation.RIGHT}:
+            return False
+        if tracked.lane_relation in {LaneRelation.LEFT, LaneRelation.RIGHT}:
+            return False
+        if not tracked.in_path:
+            return False
+        crawl_mps = self.settings.crawl_out_maximum_speed_mps
+        if scene.ego_speed_mps > crawl_mps:
+            return False
+        if abs(scene.ego_speed_mps + tracked.relative_velocity_mps[0]) > crawl_mps:
+            return False
+        footprint_m = (scene.ego_length_m + tracked.length_m) / 2.0
+        if tracked.relative_position_m[0] <= footprint_m:
+            return False
+        lateral_m = (
+            tracked.path_cross_track_m
+            if tracked.path_cross_track_m is not None
+            else tracked.relative_position_m[1]
+        )
+        towards_target_m = lateral_m if relation is LaneRelation.LEFT else -lateral_m
+        return towards_target_m <= _CRAWL_OUT_LATERAL_TOLERANCE_M
+
     def _adjacent_object_clearance(
         self,
         scene: LocalScene,
         tracked: TrackedObject,
         relation: LaneRelation,
+        *,
+        front_gap_m: float | None = None,
     ) -> LaneChangeClearanceDecision:
         center_distance = tracked.relative_position_m[0]
         footprint_m = (scene.ego_length_m + tracked.length_m) / 2.0
@@ -248,7 +323,11 @@ class VLACommandValidator:
         if center_distance >= 0.0:
             gap_m = max(0.0, center_distance - footprint_m)
             closing_speed_mps = max(0.0, -relative_speed_mps)
-            minimum_gap_m = self.settings.lane_change_front_gap_m
+            minimum_gap_m = (
+                front_gap_m
+                if front_gap_m is not None
+                else self.settings.lane_change_front_gap_m
+            )
         else:
             gap_m = max(0.0, -center_distance - footprint_m)
             closing_speed_mps = max(0.0, relative_speed_mps)
@@ -335,6 +414,11 @@ class VLACommandValidator:
             effective_command=effective,
             reasons=(reason,),
         )
+
+
+# How far towards the lane being entered a stationary object may reach and still be
+# left on the crawl-out transition: the measured objects stood on their lane's centre.
+_CRAWL_OUT_LATERAL_TOLERANCE_M = 0.25
 
 
 def _on_planned_path(

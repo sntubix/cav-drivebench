@@ -4,6 +4,9 @@ import pytest
 
 from metadrive_starter.config import ScenarioVehicleSettings, load_config
 from metadrive_starter.env import (
+    CRAWL_OUT_RISE,
+    CRAWL_OUT_SPACING_M,
+    crawl_out_blend,
     lane_change_waypoints,
     lane_topology,
     make_env,
@@ -113,6 +116,56 @@ def test_metadrive_lane_change_route_ends_in_adjacent_lane() -> None:
         assert route[0] == tuple(float(value) for value in env.agent.position)
         assert len(route) > 10
         assert abs(transition_lateral_m) < 1e-6
+    finally:
+        env.close()
+
+
+def test_crawl_out_rises_like_a_short_lane_change_and_settles_gently() -> None:
+    samples = [crawl_out_blend(index / 1000.0) for index in range(1001)]
+    steps = [after - before for before, after in zip(samples, samples[1:])]
+    bends = [after - before for before, after in zip(steps, steps[1:])]
+    rise = int(CRAWL_OUT_RISE * 1000)
+
+    assert samples[0] == 0.0
+    assert samples[-1] == pytest.approx(1.0)
+    assert all(step >= 0.0 for step in steps)
+    assert steps[-1] == pytest.approx(0.0, abs=1e-5)
+    # The rise is a smoothstep over 6/7 of the length, so it clears an object as a
+    # 6 m lane change over 7 m does.
+    assert samples[rise] == pytest.approx(0.5, abs=1e-3)
+    # The settle turns back at a constant rate, well under the rise's sharpest.
+    assert max(abs(bend) for bend in bends[rise + 5 :]) < 0.4 * max(
+        abs(bend) for bend in bends[:rise]
+    )
+
+
+def test_metadrive_crawl_out_route_is_sampled_through_its_settle() -> None:
+    config = load_config(PROJECT_ROOT / "configs" / "demo-emergency-braking.yaml")
+    config.simulator.headless = True
+    env = make_env(config.simulator)
+    try:
+        env.reset()
+        current_lane, lane_count, _ = lane_topology(env)
+        lane_offset = 1 if current_lane + 1 < lane_count else -1
+        start, end, _ = env.agent.lane_index
+        target = env.current_map.road_network.graph[start][end][current_lane + lane_offset]
+
+        route = lane_change_waypoints(
+            env,
+            2.0,
+            lane_offset=lane_offset,
+            transition_distance_m=7.0,
+            crawl_out=True,
+        )
+        transition = route[: int(7.0 / CRAWL_OUT_SPACING_M) + 1]
+        spacing = [
+            ((b[0] - a[0]) ** 2 + (b[1] - a[1]) ** 2) ** 0.5
+            for a, b in zip(transition, transition[1:])
+        ]
+
+        assert max(spacing) < 1.0
+        assert abs(target.local_coordinates(transition[-1])[1]) < 1e-6
+        assert len(route) > len(transition)
     finally:
         env.close()
 

@@ -1,0 +1,128 @@
+{
+ "block_sequence": [
+  {
+   "id": "I",
+   "pre_block_socket_index": null
+  },
+  {
+   "length": 78.58954620361328,
+   "id": "S",
+   "pre_block_socket_index": "0I-socket0"
+  },
+  {
+   "dir": 0,
+   "length": 42.44232177734375,
+   "angle": 50.49522399902344,
+   "radius": 27.13703155517578,
+   "id": "C",
+   "pre_block_socket_index": "1S-socket0"
+  },
+  {
+   "dir": 0,
+   "length": 58.13222885131836,
+   "angle": 85.79751586914062,
+   "radius": 40.865699768066406,
+   "id": "C",
+   "pre_block_socket_index": "2C-socket0"
+  },
+  {
+   "length": 62.279178619384766,
+   "id": "S",
+   "pre_block_socket_index": "3C-socket0"
+  },
+  {
+   "change_lane_num": 0,
+   "decrease_increase": 1,
+   "radius": 10.0,
+   "id": "X",
+   "pre_block_socket_index": "4S-socket0"
+  },
+  {
+   "dir": 1,
+   "length": 75.53443908691406,
+   "angle": 124.95248413085938,
+   "radius": 56.09263229370117,
+   "id": "C",
+   "pre_block_socket_index": "5X-socket0"
+  },
+  {
+   "length": 77.74331665039062,
+   "id": "S",
+   "pre_block_socket_index": "6C-socket0"
+  },
+  {
+   "inner_radius": 33.511444091796875,
+   "angle": 60.0,
+   "exit_radius": 11.170480728149414,
+   "id": "O",
+   "pre_block_socket_index": "7S-socket0"
+  },
+  {
+   "dir": 0,
+   "length": 57.884979248046875,
+   "angle": 85.24120330810547,
+   "radius": 40.649356842041016,
+   "id": "C",
+   "pre_block_socket_index": "8O-socket0"
+  },
+  {
+   "change_lane_num": 0,
+   "decrease_increase": 0,
+   "t_type": 0,
+   "radius": 10.0,
+   "id": "T",
+   "pre_block_socket_index": "9C-socket0"
+  },
+  {
+   "dir": 1,
+   "length": 65.34033203125,
+   "angle": 102.0157470703125,
+   "radius": 47.17279052734375,
+   "id": "C",
+   "pre_block_socket_index": "10T-socket1"
+  },
+  {
+   "length": 50.56400680541992,
+   "id": "S",
+   "pre_block_socket_index": "11C-socket0"
+  },
+  {
+   "dir": 0,
+   "length": 56.80161666870117,
+   "angle": 82.80363464355469,
+   "radius": 39.701412200927734,
+   "id": "C",
+   "pre_block_socket_index": "12S-socket0"
+  },
+  {
+   "dir": 0,
+   "length": 51.68407440185547,
+   "angle": 71.2891616821289,
+   "radius": 35.22356414794922,
+   "id": "C",
+   "pre_block_socket_index": "13C-socket0"
+  },
+  {
+   "length": 73.20585632324219,
+   "id": "S",
+   "pre_block_socket_index": "14C-socket0"
+  }
+ ],
+ "map_config": {
+  "lane_width": 3.5,
+  "lane_num": 3,
+  "exit_length": 50,
+  "start_position": [
+   0,
+   0
+  ]
+ },
+ "source": {
+  "blocks": "SCCSXCSOCTCSCCS",
+  "seed": 1,
+  "lanes": 3,
+  "width": 3.5,
+  "fingerprint": "sha256:827a3cb34c6708f1056db5c7f36b08f55d9b92538357380b1cee92b1fe599204",
+  "metadrive": "0.4.3"
+ }
+}

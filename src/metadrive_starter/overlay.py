@@ -17,15 +17,28 @@ from typing import Any, Iterable, Iterator, Mapping
 
 from metadrive_starter.config import AppConfig
 
-# Endpoint and model pins, and the measured-scene fields the model's observation
-# may draw on: the instructor sets these at grading time, so no
-# allowlist may ever permit them.
+# Endpoint and model pins, the measured-scene fields the model's observation
+# and the other team seams may draw on, the floor's crawl-out (ADR-0009), which a team setting could
+# switch on, and a race case's fixed start: the instructor sets these at grading
+# time, so no allowlist may ever
+# permit them.
 INSTRUCTOR_OWNED = (
+    "planner.future_path_recovery_distance_m",  # the floor's route tracker, race only
     "vla.http",
     "vla.vertex.project_env",
     "vla.vertex.location",
     "vla.vertex.model_id",
     "vla.request_scene_fields",
+    "vla.team_scene_fields",
+    "command_validation.crawl_out_front_gap_m",
+    "command_validation.crawl_out_maximum_speed_mps",
+    # A version 2 race's speed-scaled lane-change transition.
+    "planner.lane_change_transition_s",
+    # And the path an aborted one returns over.
+    "planner.abort_return_transition_s",
+    # A version 2 race case's fixed start: its lane and the car with fixed forces.
+    "simulator.spawn_lane",
+    "simulator.vehicle_model",
 )
 
 
@@ -48,6 +61,9 @@ class PermittedKey:
     minimum: float | None = None
     maximum: float | None = None
     only: Direction | None = None
+    # Where a bound comes from when the allowlist does not state it itself, such as
+    # the race manifest; a refusal names it beside the bound.
+    limit_source: str | None = None
 
 
 @dataclass(frozen=True)
@@ -143,6 +159,56 @@ ASSIGNMENT_3 = Allowlist(
 )
 
 
+# Assignment 4, the race: teams may change their submission code as well as
+# agent.yaml, which permits everything Assignment 3 does. Three settings that
+# Assignment 1 only lowers may also rise in a race, each up to the limit its race
+# manifest states (ADR-0010): the cruise speed and the model's speed ceiling, as a
+# pair, and the curve limit. The race manifest also states the least time between
+# model requests, below which no team may go. The safety floor's own settings stay
+# closed.
+RACE_RAISABLE = (
+    "controller.target_speed_mps",
+    "command_validation.maximum_target_speed_mps",
+    "planner.maximum_lateral_acceleration_mps2",
+)
+RACE_MANIFEST_LIMIT = "the race manifest's limit"
+
+
+def assignment_4(
+    raise_limits: Mapping[str, float | None] | None = None,
+    *,
+    minimum_interval_s: float | None = None,
+) -> Allowlist:
+    """Assignment 4's allowlist under a race manifest's limits.
+
+    ``raise_limits`` maps each setting the manifest opens upward to its upper limit,
+    or to None for no upper limit; a setting it leaves out may only be lowered, as
+    in Assignment 3. ``minimum_interval_s`` is the manifest's least time between
+    requests. Without either, outside a race, the allowlist permits exactly what
+    Assignment 3 does.
+    """
+    limits = dict(raise_limits or {})
+    unknown = sorted(set(limits) - set(RACE_RAISABLE))
+    if unknown:
+        raise ValueError(
+            f"{', '.join(unknown)} cannot open upward in a race; only "
+            f"{', '.join(RACE_RAISABLE)} can"
+        )
+    keys = []
+    for key in ASSIGNMENT_3.keys:
+        if key.path in limits:
+            key = replace(
+                key, maximum=limits[key.path], only=None, limit_source=RACE_MANIFEST_LIMIT
+            )
+        elif key.path == "vla.minimum_interval_s" and minimum_interval_s is not None:
+            key = replace(key, minimum=minimum_interval_s, limit_source=RACE_MANIFEST_LIMIT)
+        keys.append(key)
+    return Allowlist("assignment 4", tuple(keys))
+
+
+ASSIGNMENT_4 = assignment_4()
+
+
 def apply_overlay(
     config: AppConfig,
     overlay: Mapping[str, Any],
@@ -208,10 +274,11 @@ def _problem(key: PermittedKey, value: Any, *, base: Any) -> str | None:
         return None
     if isinstance(value, bool) or not isinstance(value, Real) or not math.isfinite(value):
         return f"{key.path} must be a finite number; got {value!r}"
+    source = f" ({key.limit_source})" if key.limit_source is not None else ""
     if key.minimum is not None and value < key.minimum:
-        return f"{key.path} must be at least {key.minimum:g}; got {value:g}"
+        return f"{key.path} must be at least {key.minimum:g}{source}; got {value:g}"
     if key.maximum is not None and value > key.maximum:
-        return f"{key.path} must be at most {key.maximum:g}; got {value:g}"
+        return f"{key.path} must be at most {key.maximum:g}{source}; got {value:g}"
     if key.only is Direction.LOWER and value > base:
         return f"{key.path} may only be lowered from {base:g}; got {value:g}"
     if key.only is Direction.RAISE and value < base:

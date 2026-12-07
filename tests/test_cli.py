@@ -12,7 +12,7 @@ from metadrive_starter.events import EventLogger
 from metadrive_starter.evaluation import EvaluationReport
 from metadrive_starter.gates import GateReport, GateResult, GateStatus
 from metadrive_starter.episode_replay import EpisodeReplaySummary, RaceReplaySummary
-from metadrive_starter.race import RaceReport
+from metadrive_starter.race import RaceReport, load_race_plan
 from metadrive_starter.provider_fixture_capture import (
     ProviderFixtureConversion,
     ProviderFixtureConversionReport,
@@ -603,7 +603,7 @@ def test_cli_evaluate_delegates_manifest_and_output_without_launching_direct_run
 @pytest.mark.instructor
 def test_cli_race_delegates_locked_manifest_and_output(monkeypatch, capsys, tmp_path) -> None:
     received: dict[str, object] = {}
-    plan = object()
+    plan = load_race_plan(Path(__file__).resolve().parents[1] / "configs/race-public-v1.yaml")
     monkeypatch.setattr(
         "metadrive_starter.cli.load_race_plan",
         lambda path: received.update(manifest=path) or plan,
@@ -646,7 +646,7 @@ def test_cli_race_delegates_locked_manifest_and_output(monkeypatch, capsys, tmp_
     assert received["plan"] is plan
     assert received["output_dir"] == output
     runner = received["kwargs"].pop("runner")
-    assert received["kwargs"] == {"dry_run": True, "render": True}
+    assert received["kwargs"] == {"dry_run": True, "render": True, "case_ids": None}
     assert runner.func is run_simulation
     assert runner.keywords["controller_factory"] is not None
     assert '"suite_id": "public-v1"' in capsys.readouterr().out

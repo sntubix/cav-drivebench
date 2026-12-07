@@ -14,6 +14,7 @@ from metadrive_starter.cloud_preflight import run_vertex_preflight
 from metadrive_starter.config import AppConfig, apply_overrides, load_config
 from metadrive_starter.evaluation import load_evaluation_plan, run_evaluation
 from metadrive_starter.gates import (
+    RACE_GATES_BASE,
     GateReport,
     GateStatus,
     ScenarioScore,
@@ -27,10 +28,20 @@ from metadrive_starter.episode_replay import (
     replay_episode_artifact,
     replay_race_output,
 )
+from metadrive_starter.overlay import Allowlist
 from metadrive_starter.provider_fixture_capture import (
     convert_probe_capture_to_provider_fixtures,
 )
-from metadrive_starter.race import load_race_plan, run_race
+from metadrive_starter.race import (
+    RACE_LIMITS_VERSION,
+    RacePlan,
+    build_race_config,
+    load_race_plan,
+    race_allowlist,
+    race_base_config,
+    run_race,
+    select_race_cases,
+)
 from metadrive_starter.recorded_probes import load_recorded_probes, recorded_capture
 from metadrive_starter.replay import replay_event_log
 from metadrive_starter.simulation import RunSummary, run_simulation
@@ -79,6 +90,21 @@ def build_parser() -> argparse.ArgumentParser:
     _add_common_options(config_parser)
     _add_submission_option(config_parser)
     _add_reference_driving_option(config_parser)
+    config_parser.add_argument(
+        "--race",
+        type=Path,
+        metavar="MANIFEST",
+        help=(
+            "print the configuration this race manifest drives: --config as the race "
+            "starts it, then the submission's agent.yaml under the race's limits"
+        ),
+    )
+    config_parser.add_argument(
+        "--case",
+        dest="case_id",
+        metavar="ID",
+        help="with --race, print the configuration one case drives, its world included",
+    )
 
     probe_parser = subparsers.add_parser(
         "probe",
@@ -183,8 +209,12 @@ def build_parser() -> argparse.ArgumentParser:
     gates_parser.add_argument(
         "--config",
         type=Path,
-        default=Path("configs/default.yaml"),
-        help="instructor base configuration the submission's agent.yaml applies to",
+        default=None,
+        help=(
+            "instructor base configuration the submission's agent.yaml applies to "
+            "(default: configs/default.yaml; configs/race/model-fixture.yaml, the "
+            "only one accepted, when the manifest names a race)"
+        ),
     )
     gates_parser.add_argument(
         "--scenario",
@@ -232,6 +262,16 @@ def build_parser() -> argparse.ArgumentParser:
         "--render",
         action="store_true",
         help="show simulator windows sequentially; demonstration mode, not scoring mode",
+    )
+    race_parser.add_argument(
+        "--case",
+        dest="case_ids",
+        action="append",
+        metavar="ID",
+        help=(
+            "case id to drive; repeat to select several (default: all). A partial "
+            "run is for iterating: grading drives every case"
+        ),
     )
     _add_submission_option(race_parser)
 
@@ -445,9 +485,35 @@ def main(argv: list[str] | None = None) -> int:
         print(json.dumps(report.to_dict(), indent=2))
         return 0 if report.successful else 1
 
+    if args.command == "config" and args.race is not None:
+        return _print_race_config(parser, args)
+    if args.command == "config" and args.case_id is not None:
+        parser.error("--case needs --race")
+
     if args.command in {"evaluate", "race"}:
+        race_plan = load_race_plan(args.manifest) if args.command == "race" else None
+        if race_plan is not None:
+            try:
+                select_race_cases(race_plan, args.case_ids)
+            except ValueError as exc:
+                parser.error(str(exc))
+        base_config = load_config(args.config)
+        if race_plan is not None:
+            # A version 2 race needs the floor on and the model driving, and starts
+            # the request interval at its manifest's; version 1 changes nothing.
+            try:
+                base_config = race_base_config(base_config, race_plan)
+            except ValueError as exc:
+                parser.error(str(exc))
+        allowlist = (
+            _race_submission_allowlist(race_plan, args.submission)
+            if race_plan is not None
+            else None
+        )
         try:
-            config, runner = _prepare_runs(load_config(args.config), args.submission)
+            config, runner = _prepare_runs(
+                base_config, args.submission, allowlist=allowlist
+            )
         except SubmissionError as exc:
             _report_submission_error(exc)
             return 1
@@ -462,17 +528,25 @@ def main(argv: list[str] | None = None) -> int:
         else:
             report = run_race(
                 config,
-                load_race_plan(args.manifest),
+                race_plan,
                 args.output_dir,
                 dry_run=args.dry_run,
                 render=args.render,
                 runner=runner,
+                case_ids=args.case_ids,
             )
         print(json.dumps(report.to_dict(), indent=2))
         return 0 if report.successful else 1
 
     if args.command == "gates":
-        plan = load_gate_plan(args.manifest)
+        try:
+            plan = load_gate_plan(args.manifest)
+        except (OSError, ValueError) as exc:
+            parser.error(f"{args.manifest}: {exc}")
+        if args.config is None:
+            args.config = Path(
+                RACE_GATES_BASE if plan.race is not None else "configs/default.yaml"
+            )
         base_config = load_config(args.config)
         try:
             check_gate_plan(plan, base_config)
@@ -623,6 +697,81 @@ def main(argv: list[str] | None = None) -> int:
     return 0
 
 
+def _race_submission_allowlist(plan: RacePlan, submission: Path | None) -> Allowlist | None:
+    """A version 2 race checks a team's agent.yaml against its manifest's limits; a
+    version 1 race applies it as it always has."""
+    if submission is not None and plan.version >= RACE_LIMITS_VERSION:
+        return race_allowlist(plan)
+    return None
+
+
+# The options that set a run's world or pacing; a race sets those itself.
+_RUN_OPTIONS = (
+    ("headless", "--headless"),
+    ("render", "--render"),
+    ("manual_control", "--manual/--autopilot"),
+    ("realtime", "--realtime/--unpaced"),
+    ("realtime_factor", "--realtime-factor"),
+    ("continue_off_road", "--continue-off-road"),
+    ("continue_after_collision", "--continue-after-collision"),
+    ("steps", "--steps"),
+    ("traffic_density", "--traffic-density"),
+    ("obstacle_probability", "--obstacle-probability"),
+    ("map", "--map"),
+    ("speed_unit", "--speed-unit"),
+    ("event_log", "--event-log"),
+    ("headway_speed_cap", "--headway-speed-cap"),
+    ("action_speed_policy", "--action-speed-policy"),
+    ("seed", "--seed"),
+    ("reference_driving", "--reference-driving"),
+)
+
+
+def _print_race_config(parser: argparse.ArgumentParser, args: argparse.Namespace) -> int:
+    """Print what ``race`` drives: the base as the race starts it, then the team's
+    agent.yaml as the race applies it, and with ``--case`` that case's world.
+
+    It refuses what ``race`` refuses, so a team can check its settings without a
+    drive or a model.
+    """
+    # --autopilot and --unpaced store False, so only None is unset for those two.
+    given = [
+        option
+        for dest, option in _RUN_OPTIONS
+        if getattr(args, dest) is not None
+        and (getattr(args, dest) is not False or dest in {"manual_control", "realtime"})
+    ]
+    if given:
+        parser.error(f"--race prints the race's own configuration; drop {', '.join(given)}")
+    plan = load_race_plan(args.race)
+    try:
+        scenario = (
+            None if args.case_id is None else select_race_cases(plan, [args.case_id])[0]
+        )
+        base_config = race_base_config(load_config(args.config), plan)
+    except ValueError as exc:
+        parser.error(str(exc))
+    try:
+        config, _ = _prepare_runs(
+            base_config,
+            args.submission,
+            allowlist=_race_submission_allowlist(plan, args.submission),
+        )
+    except SubmissionError as exc:
+        _report_submission_error(exc)
+        return 1
+    if scenario is not None:
+        # The path race would log this case to under its default output directory.
+        config = build_race_config(
+            config,
+            plan,
+            scenario,
+            event_log_path=Path("tmp/race") / scenario.scenario_id / "events.jsonl",
+        )
+    print(json.dumps(config.to_dict(), indent=2))
+    return 0
+
+
 def _metadrive_warnings_only(record: logging.LogRecord) -> bool:
     return record.levelno >= logging.WARNING
 
@@ -705,6 +854,8 @@ def _add_reference_driving_option(parser: argparse.ArgumentParser) -> None:
 def _prepare_runs(
     config: AppConfig,
     submission: Path | None,
+    *,
+    allowlist: Allowlist | None = None,
 ) -> tuple[AppConfig, Callable[..., RunSummary]]:
     """Apply a submission's agent.yaml, and load the controller every run drives
     and, when the model is asked, the observation builder, the arbiter, and the
@@ -720,7 +871,11 @@ def _prepare_runs(
         factory = load_reference_controller()
         config = apply_reference_overlay(config)
     else:
-        config = apply_submission_overlay(config, submission)
+        config = (
+            apply_submission_overlay(config, submission)
+            if allowlist is None
+            else apply_submission_overlay(config, submission, allowlist=allowlist)
+        )
         factory = load_controller(submission)
         observation_factory = load_observation_for(submission, config)
         arbitration_factory = load_arbitration_for(submission, config)
