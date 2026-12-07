@@ -54,6 +54,11 @@ No written report is asked for: the comments in your code are your
 documentation. Anything that is unclear from the code and its comments alone may
 be brought up at the oral defence.
 
+For the defence, take your figures from the [public race](#the-public-race),
+the one race every team can drive. Gemini's answers vary from run to run, so
+drive it at least three times with the submission you hand in, and note for each
+drive whether it finished, its time and the requests it made.
+
 ## What you may change
 
 **Freedom is the point of this assignment: what is not forbidden is allowed.**
@@ -250,8 +255,11 @@ Drive it:
 uv run metadrive-starter race --config configs/race/model-vertex.yaml --manifest configs/race-public-v2.yaml --submission submission --output-dir tmp/race-full-$(date +%m%d-%H%M%S)
 ```
 
-The public race is not marked. It shows whether what you learned on the slices
-still works when one obstacle follows another.
+The public race is not marked. It is placed by the same rule as the hidden
+race, on the same road and under the same limits, so it is the closest you can
+drive to the marked one: how reliably and how fast your submission finishes it
+is the best estimate you have of the hidden race, as long as your rules work
+from what the car sees and not from where these obstacles are.
 
 ### The hidden race
 
@@ -633,20 +641,21 @@ You may not use anything that reaches the machine:
   is not your own (`self`, `cls`). `save`, `dump` and `tofile` may write into an
   `io.BytesIO` or `io.StringIO` made in the same function.
 
-Code from Assignments 1 to 3 most often fails this gate for one of these reasons:
+Assignments 1 to 3 did not have this gate, so code that passed their gates can
+fail it. What it refuses that such code may do:
 
-- It imports `yaml`, usually to read `agent.yaml`. Use the `settings` each of
-  your classes is handed instead.
-- It changes `sys.path` to import a helper. Import it relatively, as
-  `from . import helpers`.
-- It calls `time.sleep`, or opens a file, for example to write a log. Remove
-  both.
-- It reads, tests or sets an attribute whose name is held in a variable, as
+- Reading, testing or setting an attribute whose name is held in a variable, as
   `getattr(obj, name)` does. Write the attribute out, as
   `obj.left_lane_available`. On an object your code is handed or makes, a name
   with a fixed part, such as `getattr(obj, side + "_lane_available")`, passes
   when no refused name could contain that part. On an imported module or name,
   always write the attribute out.
+- Importing `yaml`, for example to read `agent.yaml`. Use the `settings` each of
+  your classes is handed instead.
+- Changing `sys.path` to import a helper. Import it relatively, as
+  `from . import helpers`.
+- Calling `time.sleep`, or opening a file, for example to write a log. Remove
+  both.
 
 An import under `if TYPE_CHECKING:` does not count. Your own test files
 (`test_*.py`, `*_test.py` or `conftest.py`) are not read, and your other files
